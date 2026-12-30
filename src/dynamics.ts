@@ -1,7 +1,7 @@
 
 import type { TrackPoint } from './track';
 
-export const G = 10, SIDE_GRIP = 12.8, MASS = 1, MAX_MAGNET_FORCE = 25;
+export const G = 10, SIDE_GRIP = 12.8, MASS = 1, MAX_MAGNET_FORCE = 40;
 export const MAX_SPEED = 150 / 3.6, DRIVE = 9, BRAKE = 14, DRAG = .0036;
 export const riskChances = [0, .1, .3, .5] as const;
 export function riskBand(risk: number) { return risk >= .92 ? 3 : risk >= .76 ? 2 : risk >= .56 ? 1 : 0; }

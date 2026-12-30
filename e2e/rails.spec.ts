@@ -122,7 +122,7 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   await expect(page.locator('#quality')).toHaveValue('fast');
   await expect(page.locator('#auto-right')).not.toBeChecked();
   await expect(page.locator('#rival-count')).toHaveValue('2');
-  await expect(page.locator('#magnet-value')).toHaveText('60% · 15.0 Н');
+  await expect(page.locator('#magnet-value')).toHaveText('60% · 24.0 Н');
   await page.locator('#home').click();
   await page.getByRole('button', { name: 'Сохранённые трассы', exact: true }).click();
   await expect(page.locator('#saved-list')).toContainText('Проверочный круг');
