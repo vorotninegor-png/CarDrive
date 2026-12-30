@@ -32,11 +32,21 @@ test('holds and releases the pedals on a phone in portrait and landscape', async
   await expect(speed).not.toHaveText('0');
   await release(gas, true);
 
-  await page.setViewportSize({ width: 844, height: 390 });
-  const landscapeHud = (await hud.boundingBox())!;
-  expect((await brake.boundingBox())!.width).toBeGreaterThanOrEqual(80);
-  expect((await brake.boundingBox())!.x + (await brake.boundingBox())!.width).toBeLessThan(landscapeHud.x);
-  expect((await gas.boundingBox())!.x).toBeGreaterThan(landscapeHud.x + landscapeHud.width);
+  for (const viewport of [{ width: 844, height: 390 }, { width: 667, height: 300 }]) {
+    await page.setViewportSize(viewport);
+    const landscapeHud = (await hud.boundingBox())!;
+    const left = (await brake.boundingBox())!;
+    const right = (await gas.boundingBox())!;
+    const timing = (await page.locator('.timing').boundingBox())!;
+    expect(left.width).toBeGreaterThanOrEqual(80);
+    expect(right.height).toBeGreaterThanOrEqual(64);
+    expect(left.x + left.width).toBeLessThan(landscapeHud.x);
+    expect(right.x).toBeGreaterThan(landscapeHud.x + landscapeHud.width);
+    expect(landscapeHud.height).toBeLessThan(105);
+    expect(landscapeHud.y - timing.y - timing.height).toBeGreaterThan(viewport.height * .35);
+    await expect(page.locator('#risk')).toBeVisible();
+    await expect(page.locator('#hold-force')).toBeVisible();
+  }
   await press(brake);
   await expect(speed).toHaveText('0');
   await release(brake);

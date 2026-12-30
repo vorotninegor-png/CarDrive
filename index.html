@@ -8,7 +8,7 @@
 </head>
 <body>
   <main id="scene"></main>
-  <header id="top"><div><button id="back" type="button" hidden>← Назад</button><button id="home" type="button" aria-label="Главное меню">Car<span>Drive</span></button></div><div><span id="course-tag"></span><button id="camera">Свободная камера</button></div></header>
+  <header id="top"><div><button id="back" type="button" hidden>← Назад</button><button id="home" type="button" aria-label="Главное меню">Car<span>Drive</span></button></div><div><span id="course-tag"></span><button id="camera">Свободная камера</button><button id="fullscreen" type="button" aria-label="На весь экран" title="На весь экран" aria-pressed="false" hidden>⛶</button></div></header>
   <section id="menu" class="panel" aria-label="Главное меню">
     <div class="eyebrow">Гонки по направляющим</div>
     <h1>Car<span>Drive</span></h1>
@@ -92,14 +92,14 @@
     <div id="race-banner" role="status"></div>
     <div class="drive-hud">
       <div class="speed"><strong id="speed">0</strong><span>км/ч</span></div>
-      <div class="meter"><div><span>Риск вылета</span><strong id="danger">Безопасно</strong></div><progress id="risk" max="1" value="0"></progress>
-      <div><span>Риск впереди</span><strong id="ahead">Безопасно</strong></div><progress id="ahead-risk" max="1" value="0"></progress>
-      <div class="force-heading"><span>Баланс сил</span><strong id="force-axis">—</strong></div>
-      <div><span>Удерживает</span><strong id="hold-value">—</strong></div><progress id="hold-force" aria-label="Удерживающая сила" max="1" value="0"></progress>
-      <div><span>Выталкивает</span><strong id="push-value">—</strong></div><progress id="push-force" aria-label="Выталкивающая сила" max="1" value="0"></progress>
-      <div><span>Прогресс круга</span><strong id="percent">0%</strong></div><progress id="progress" max="1" value="0"></progress></div>
-      <button id="recover" hidden>Вернуть машину</button>
-      <button id="restart">Перезапуск</button>
+      <div class="meter"><div class="risk-meters"><div class="metric-row"><span>Риск вылета</span><strong id="danger">Безопасно</strong></div><progress id="risk" max="1" value="0"></progress>
+      <div class="metric-row"><span>Риск впереди</span><strong id="ahead">Безопасно</strong></div><progress id="ahead-risk" max="1" value="0"></progress></div>
+      <div class="force-meters"><div class="force-heading metric-row"><span>Баланс сил</span><strong id="force-axis">—</strong></div>
+      <div class="metric-row"><span>Удерживает</span><strong id="hold-value">—</strong></div><progress id="hold-force" aria-label="Удерживающая сила" max="1" value="0"></progress>
+      <div class="metric-row"><span>Выталкивает</span><strong id="push-value">—</strong></div><progress id="push-force" aria-label="Выталкивающая сила" max="1" value="0"></progress></div>
+      <div class="lap-meter"><div class="metric-row"><span>Прогресс круга</span><strong id="percent">0%</strong></div><progress id="progress" max="1" value="0"></progress></div></div>
+      <div class="race-actions"><button id="recover" hidden>Вернуть машину</button>
+      <button id="restart">Перезапуск</button></div>
     </div>
     <div class="pedals" role="group" aria-label="Педали"><button type="button" id="brake">Тормоз</button><button type="button" class="primary" id="gas">Газ</button></div>
   </section>

@@ -29,6 +29,7 @@ const timeText = (ms: number) => {
 
 function start() {
   const graphics = view(find('scene'));
+  const fullscreen = button('fullscreen');
   const keys = new Set<string>();
   const pedals = { gas: false, brake: false };
   const pedalPointers = { gas: new Set<number>(), brake: new Set<number>() };
@@ -165,6 +166,7 @@ function start() {
     if (!returning && next !== screen) navigation.push(screen);
     clearControls();
     screen = next;
+    fullscreen.hidden = next !== 'race' || !document.fullscreenEnabled;
     button('back').hidden = !navigation.length;
     for (const name of sectionNames) find(name).hidden = name !== next;
     if (next === 'race') {
@@ -408,6 +410,21 @@ function start() {
     if (previous) open(previous, true);
   };
   button('camera').onclick = () => cycleCamera();
+  fullscreen.onclick = async () => {
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    } catch {
+      fullscreen.hidden = true;
+    }
+  };
+  document.addEventListener('fullscreenchange', () => {
+    const active = Boolean(document.fullscreenElement);
+    fullscreen.setAttribute('aria-pressed', String(active));
+    const label = active ? 'Выйти из полноэкранного режима' : 'На весь экран';
+    fullscreen.setAttribute('aria-label', label);
+    fullscreen.title = label;
+  });
   button('restart').onclick = () => { clearControls(); resetRace(); graphics.setMode(camera); };
   button('recover').onclick = () => driver.recover();
   function cycleCamera() {

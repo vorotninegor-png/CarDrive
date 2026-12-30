@@ -55,7 +55,10 @@ form > button { width: 100%; }
 .speed strong { font-size: 2.2rem; line-height: 1; }
 .speed span { font-size: .75rem; color: var(--muted); }
 .meter { flex: 1; display: grid; gap: 3px; }
-.meter div { display: flex; justify-content: space-between; color: #b9cbda; font-size: .73rem; }
+.risk-meters, .force-meters, .lap-meter { display: grid; gap: 3px; min-width: 0; }
+.race-actions { display: flex; flex-direction: column; gap: 5px; }
+#fullscreen { display: none; }
+.metric-row { display: flex; gap: .3rem; justify-content: space-between; color: #b9cbda; font-size: .73rem; }
 progress { width: 100%; height: 7px; appearance: none; border: 0; border-radius: 10px; background: #293c4c; }
 progress::-webkit-progress-bar { background: #293c4c; border-radius: 10px; }
 progress::-webkit-progress-value { background: var(--value, #70cef2); border-radius: 10px; }
@@ -113,13 +116,69 @@ dialog::backdrop { background: #050d18ad; }
   .drive-hud .speed { min-width: 0; grid-column: 1; }
   .drive-hud .speed strong { font-size: 1.8rem; }
   .drive-hud .meter { grid-column: 2; grid-row: 1 / span 2; }
-  .drive-hud button { grid-column: 3; min-height: 44px; padding: .3rem .42rem; font-size: .73rem; max-width: 88px; }
+  .drive-hud .race-actions { grid-column: 3; grid-row: 1 / span 2; }
+  .drive-hud button { min-height: 44px; padding: .3rem .42rem; font-size: .73rem; max-width: 88px; }
   #race-banner { top: 33%; font-size: .9rem; }
 }
-@media (pointer: coarse) and (orientation: landscape) {
-  .pedals { justify-content: space-between; }
-  .pedals button { flex: 0 0 clamp(80px, 16vw, 155px); min-height: 57px; }
-  .drive-hud { bottom: max(9px, env(safe-area-inset-bottom)); width: min(450px, 62vw); }
-  .timing div { padding: .3rem .46rem; }
-  #race-banner { top: 31%; }
+@media (orientation: landscape) and (pointer: coarse),
+       (orientation: landscape) and (max-width: 950px) and (max-height: 500px) {
+  :root {
+    --game-top: max(4px, env(safe-area-inset-top));
+    --game-left: max(8px, env(safe-area-inset-left));
+    --game-right: max(8px, env(safe-area-inset-right));
+    --game-bottom: max(8px, env(safe-area-inset-bottom));
+    --pedal-width: clamp(80px, 16vw, 142px);
+  }
+  #top { inset: var(--game-top) var(--game-right) auto var(--game-left); gap: 6px; }
+  #top div { gap: 5px; }
+  #top button { min-height: 44px; padding: 5px 9px; font-size: .8rem; }
+  #top #fullscreen { display: inline-grid; place-items: center; min-width: 44px; font-size: 1.15rem; }
+  #course-tag { display: none; }
+  .panel, #menu { top: calc(var(--game-top) + 52px); left: var(--game-left); max-height: calc(100% - var(--game-top) - var(--game-bottom) - 52px); }
+  .timing {
+    inset: calc(var(--game-top) + 47px) var(--game-right) auto var(--game-left);
+    gap: 4px;
+  }
+  .timing div { display: flex; align-items: baseline; gap: 4px; padding: 4px 6px; font-size: .68rem; }
+  .timing strong { font-size: .77rem; }
+  .pedals { inset: auto var(--game-right) var(--game-bottom) var(--game-left); justify-content: space-between; }
+  .pedals button { flex: 0 0 var(--pedal-width); min-height: clamp(64px, 22vh, 108px); font-size: 1.12rem; }
+  .drive-hud {
+    left: calc(var(--game-left) + var(--pedal-width) + 8px);
+    right: calc(var(--game-right) + var(--pedal-width) + 8px);
+    bottom: var(--game-bottom);
+    transform: none;
+    width: auto;
+    display: grid;
+    grid-template-columns: minmax(38px, auto) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px;
+    padding: 5px;
+  }
+  .drive-hud .speed { min-width: 0; grid-column: 1; grid-row: 1; }
+  .drive-hud .speed strong { font-size: clamp(1.45rem, 3.9vw, 2.25rem); }
+  .drive-hud .speed span { font-size: .7rem; }
+  .drive-hud .meter {
+    grid-column: 2;
+    grid-row: 1;
+    grid-template-columns: minmax(0, 1fr) minmax(0, .85fr);
+    gap: 4px 8px;
+    align-items: start;
+  }
+  .metric-row { font-size: .69rem; }
+  .metric-row strong { text-align: right; }
+  .meter .force-heading { margin: 0; padding: 0; border: 0; }
+  .lap-meter { grid-column: 1 / -1; }
+  .drive-hud progress { height: 4px; }
+  .drive-hud .race-actions { grid-column: 3; grid-row: 1; }
+  .drive-hud button { min-height: 44px; max-width: 82px; padding: .25rem .4rem; font-size: .69rem; }
+  #recover { white-space: normal; }
+  #race-banner { top: 37%; font-size: .83rem; padding: .4rem .8rem; }
+}
+
+@media (orientation: landscape) and (max-width: 720px) and (max-height: 500px) {
+  .drive-hud .meter { gap: 3px 4px; }
+  .metric-row { font-size: .62rem; gap: 2px; }
+  .drive-hud .race-actions { gap: 3px; }
+  .drive-hud button { max-width: 66px; padding-inline: .22rem; }
 }
