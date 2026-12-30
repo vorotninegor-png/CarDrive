@@ -9,6 +9,7 @@ import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { BOARD_SIZE } from './board';
+import { DECK_DEPTH, ROAD_HALF_WIDTH, tableSurface, trackSupports } from './supports';
 import { pointIndex, type Driver } from './driver';
 import { compileLayout, LANE_SPACE, type Network } from './network';
 import type { Course, Kind, Layout, Piece, TrackPoint } from './track';
@@ -141,8 +142,7 @@ export function view(host: HTMLElement) {
 
   selector.visible = false;
   let chunks: Chunk[] = [];
-  const supportGrid = new Map<string, TrackPoint[]>();
-  const supportCell = (x: number, z: number) => Math.floor(x / 8) + ':' + Math.floor(z / 8);
+  let supports: ReturnType<typeof trackSupports>;
   let course: Course;
   let network: Network;
   let layout: Layout;
@@ -208,7 +208,7 @@ export function view(host: HTMLElement) {
       for (const [lane, route] of network.courses.entries()) {
         const a = route.points[i];
         const b = route.points[Math.min(i + stride, chunk.to)];
-        strip(a, b, 0, 1.72, -.014, surfaces);
+        strip(a, b, 0, ROAD_HALF_WIDTH * 2, -.014, surfaces);
         const invalid = network.problems.has(a.piece);
         tint.setHex(invalid ? 0xa5262d : a.piece % 2 ? 0x313236 : 0x36373a);
         for (let n = 0; n < 4; n++) surfaces.colors.push(tint.r, tint.g, tint.b);
@@ -217,8 +217,8 @@ export function view(host: HTMLElement) {
         for (const side of [-1, 1]) {
           if (kind !== 'shuffle' && lane !== (side < 0 ? 0 : network.count - 1)) continue;
           const first = fascia.positions.length / 3;
-          for (const point of [a, b]) for (const height of [-.23, -.02]) {
-            previous.copy(point.position).addScaledVector(point.right, side * .86).addScaledVector(point.up, height);
+          for (const point of [a, b]) for (const height of [-DECK_DEPTH, -.02]) {
+            previous.copy(point.position).addScaledVector(point.right, side * ROAD_HALF_WIDTH).addScaledVector(point.up, height);
             fascia.positions.push(previous.x, previous.y, previous.z);
           }
           fascia.indices.push(first, first + 1, first + 2, first + 1, first + 3, first + 2);
@@ -284,54 +284,19 @@ export function view(host: HTMLElement) {
       group.add(new Mesh(canopy, tunnelShell));
     }
     if (detailed) group.add(ties);
-    {
-      // Supports stop at the deck and leave the lower lane clear at an overpass.
-      const bases: TrackPoint[] = [];
-      let last = -Infinity;
-      for (let i = chunk.from; i < chunk.to; i++) {
-        const p = course.points[i];
-        if (p.s - last < (p.position.y > .7 ? 9 : 16) || p.position.y < -.2 || p.up.y < .75) continue;
-        if (!layout.board && p.position.y < .7) continue;
-        bases.push(p);
-        last = p.s;
+    const structure = [];
+    for (let i = chunk.from; i < chunk.to; i++) {
+      const frame = supports.get(i);
+      if (frame) structure.push(...frame);
+    }
+    if (structure.length) {
+      const columns = new InstancedMesh(deck, sleepers, structure.length);
+      const matrix = new Matrix4();
+      for (const [i, part] of structure.entries()) {
+        matrix.compose(part.center, part.rotation, part.size);
+        columns.setMatrixAt(i, matrix);
       }
-      if (bases.length) {
-        const columns = new InstancedMesh(deck, sleepers, bases.length * 5);
-        let column = 0;
-        const width = network.count * LANE_SPACE;
-        for (const p of bases) {
-          const ground = -.67, height = p.position.y - ground - .16;
-          const yaw = Math.atan2(p.forward.x, p.forward.z);
-          for (const sign of [-1, 1]) {
-            const foot = p.position.clone().addScaledVector(p.right, sign * (width * .39));
-            let obstructed = false;
-            if (height > 1) for (const x of [-8, 0, 8]) for (const z of [-8, 0, 8]) {
-              for (const below of supportGrid.get(supportCell(foot.x + x, foot.z + z)) ?? []) {
-                if (below.position.y < p.position.y - 1.1 && Math.abs(below.s - p.s) > 5
-                  && Math.hypot(below.position.x - foot.x, below.position.z - foot.z) < width / 2 + .85) obstructed = true;
-              }
-            }
-            if (obstructed) continue;
-            pivot.rotation.set(0, yaw, 0);
-            pivot.position.set(foot.x, ground + height / 2, foot.z);
-            pivot.scale.set(.32, height, .38);
-            pivot.updateMatrix();
-            columns.setMatrixAt(column++, pivot.matrix);
-            pivot.position.y = ground + .07;
-            pivot.scale.set(.64, .14, .75);
-            pivot.updateMatrix();
-            columns.setMatrixAt(column++, pivot.matrix);
-          }
-          pivot.rotation.set(0, yaw, 0);
-          pivot.position.copy(p.position);
-          pivot.position.y -= .20;
-          pivot.scale.set(width * .95, .2, .50);
-          pivot.updateMatrix();
-          columns.setMatrixAt(column++, pivot.matrix);
-        }
-        columns.count = column;
-        group.add(columns);
-      }
+      group.add(columns);
     }
     scene.add(group);
     return group;
@@ -345,8 +310,11 @@ export function view(host: HTMLElement) {
     network = nextNetwork;
     course = nextNetwork.base;
     layout = nextLayout;
-    grid.position.set(layout.board?.[0] ?? 0, -.65, layout.board?.[1] ?? 0);
-    surface.position.set(grid.position.x, -1.44, grid.position.z);
+    const kinds = layout.pieces.map(piece => piece.kind);
+    const floor = layout.board ? tableSurface(network, kinds) : -.67;
+    grid.position.set(layout.board?.[0] ?? 0, floor + .035, layout.board?.[1] ?? 0);
+    surface.position.set(grid.position.x, floor - .75, grid.position.z);
+    supports = trackSupports(network, kinds, floor, Boolean(layout.board));
     surface.visible = !!layout.board;
     contact.geometry.dispose();
     contact.geometry = new BufferGeometry();
@@ -360,7 +328,7 @@ export function view(host: HTMLElement) {
         const offset = vertices.length / 3;
         for (const sign of [-1, 1]) {
           vertices.push(p.position.x + .32 * p.position.y + p.right.x * half * sign,
-            -.665, p.position.z - .19 * p.position.y + p.right.z * half * sign);
+            floor + .02, p.position.z - .19 * p.position.y + p.right.z * half * sign);
         }
         if (offset > 0) faces.push(offset - 2, offset, offset - 1, offset - 1, offset, offset + 1);
         previous = p.s;
@@ -371,16 +339,6 @@ export function view(host: HTMLElement) {
     grid.material.transparent = true;
     grid.material.opacity = layout.board ? .34 : .6;
     chunks = [];
-    supportGrid.clear();
-    let supportDistance = -Infinity;
-    for (const point of course.points) {
-      if (point.s - supportDistance < 1.7) continue;
-      const key = supportCell(point.position.x, point.position.z);
-      let nearby = supportGrid.get(key);
-      if (!nearby) { nearby = []; supportGrid.set(key, nearby); }
-      nearby.push(point);
-      supportDistance = point.s;
-    }
     outline.geometry.dispose();
     outline.geometry = new LineGeometry();
     const positions: number[] = [], colors: number[] = [];

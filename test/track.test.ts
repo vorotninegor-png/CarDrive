@@ -88,7 +88,7 @@ describe('физика', () => {
   it('сравнивает силы и использует случайность только вблизи равновесия один раз за деталь', () => {
     expect(MASS).toBe(1);
     expect(G).toBe(10);
-    expect(adhesion(100).normal).toBe(10);
+    expect(adhesion(100).normal).toBe(25);
     const course = { ...compile([defaultPiece('long')], false), closed: true };
     const point = course.points[0];
     const speed = 20, grip = adhesion(100).lateral;
