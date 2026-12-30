@@ -1,17 +1,17 @@
 import type { Layout } from '../track';
-import { roomAddress } from './address';
+import { connectionEndpoint } from './address';
 import { LAN_VERSION, type ClientPacket, type Command, type CreatedRoom, type LanEvent, type LauncherInfo,
   type RoomAddress, type ServerPacket, type Session } from './protocol';
 
-const STORAGE = 'cardrive.websocket.session';
-const CANNOT_CONNECT = 'Не удалось подключиться. Проверьте IP, порт и подключение к общей сети или Radmin VPN.';
+const STORAGE = 'cardrive.websocket.session.v3';
+const CANNOT_CONNECT = 'Сервер недоступен. Проверьте адрес, порт, подключение к Tailscale, Radmin VPN или Wi-Fi и доступ через брандмауэр хоста.';
 type Saved = { endpoint: string; session: Session };
 type Pending = { resolve: () => void; reject: (error: Error) => void; timer: number };
 type Handshake = Extract<ClientPacket, { type: 'join' | 'resume' }>;
 
 async function fetchWithin(url: string, init: RequestInit = {}) {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 4000);
+  const timer = window.setTimeout(() => controller.abort(), 6000);
   try { return await fetch(url, { ...init, signal: controller.signal, cache: 'no-store' }); }
   finally { clearTimeout(timer); }
 }
@@ -20,6 +20,7 @@ export class LanClient {
   session: Session | null = null;
   online = false;
   addresses: RoomAddress[] = [];
+  serveCommand?: string;
   private endpoint = '';
   private socket?: WebSocket;
   private pending = new Map<number, Pending>();
@@ -34,7 +35,7 @@ export class LanClient {
     try {
       const saved = JSON.parse(sessionStorage.getItem(STORAGE) ?? 'null') as Saved | null;
       if (typeof saved?.session.player === 'string' && typeof saved.session.token === 'string') {
-        this.endpoint = roomAddress(saved.endpoint);
+        this.endpoint = connectionEndpoint(saved.endpoint, location.protocol === 'https:');
         this.session = saved.session;
       }
     } catch { /* No stored room. */ }
@@ -59,13 +60,14 @@ export class LanClient {
       const info = await response.json() as LauncherInfo;
       if (info.version !== LAN_VERSION) return null;
       this.addresses = info.addresses;
+      this.serveCommand = info.serveCommand;
       return info;
     } catch { return null; }
   }
 
-  async create(name: string, port: number) {
+  async create(name: string, port: number, title: string, capacity: number) {
     const response = await fetchWithin('/launcher/start', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, port }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, port, title, capacity }),
     }).catch(() => { throw new Error('Лаунчер недоступен. Запустите CarDrive-LAN и откройте его окно.'); });
     if (!response.ok) {
       const error = await response.json().catch(() => null);
@@ -73,18 +75,16 @@ export class LanClient {
     }
     const created = await response.json() as CreatedRoom;
     this.addresses = created.addresses;
-    this.endpoint = roomAddress(created.endpoint);
+    this.serveCommand = created.serveCommand;
+    this.endpoint = connectionEndpoint(created.endpoint, false);
     this.session = created.session;
     this.remember();
     await this.open({ type: 'resume', version: LAN_VERSION, token: created.session.token });
   }
 
   async join(address: string, name: string) {
-    if (location.protocol === 'https:') {
-      throw new Error('Откройте скачанный CarDrive.html или игру из лаунчера. Вкладка HTTPS блокирует локальный WebSocket.');
-    }
     if (!name.trim()) throw new Error('Введите имя игрока.');
-    this.endpoint = roomAddress(address);
+    this.endpoint = connectionEndpoint(address, location.protocol === 'https:');
     this.addresses = [];
     await this.open({ type: 'join', version: LAN_VERSION, name });
   }
@@ -108,7 +108,7 @@ export class LanClient {
     if (this.socket) return Promise.reject(new Error('Подключение уже выполняется.'));
     return new Promise<void>((resolve, reject) => {
       let socket: WebSocket;
-      try { socket = new WebSocket('ws://' + this.endpoint + '/room'); }
+      try { socket = new WebSocket(this.endpoint + '/room'); }
       catch { reject(new Error(CANNOT_CONNECT)); return; }
       this.socket = socket;
       this.layout = undefined;

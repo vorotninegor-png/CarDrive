@@ -1,12 +1,12 @@
 import { createServer } from 'node:http';
-import { networkInterfaces } from 'node:os';
 import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { WebSocket, WebSocketServer } from 'ws';
 import { buildTrack } from './src/generator.ts';
-import { advertisedAddresses } from './src/lan/address.ts';
+import { allowsRoomOrigin } from './src/lan/address.ts';
+import { roomNetwork } from './tailscale-node.mjs';
 import { LanRoom } from './src/lan/room.ts';
 import { LAN_VERSION, MAX_LAN_PAYLOAD } from './src/lan/protocol.ts';
 
@@ -51,7 +51,7 @@ function serveGame(req, res) {
   return false;
 }
 
-function makeGame(room) {
+function makeGame(room, routing) {
   const game = createServer((req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     if (!serveGame(req, res)) json(res, 404, { error: 'Адрес не найден.' });
@@ -59,13 +59,7 @@ function makeGame(room) {
   const webSockets = new WebSocketServer({ noServer: true, maxPayload: MAX_LAN_PAYLOAD, perMessageDeflate: false });
   game.on('upgrade', (req, socket, head) => {
     if (req.url !== '/room' || webSockets.clients.size >= 16) return socket.destroy();
-    const origin = req.headers.origin;
-    if (origin && origin !== 'null') {
-      try {
-        const page = new URL(origin);
-        if (page.protocol !== 'http:' || !loopback.has(page.hostname) && page.host !== req.headers.host) return socket.destroy();
-      } catch { return socket.destroy(); }
-    }
+    if (!allowsRoomOrigin(req.headers, req.socket.remoteAddress, routing.addresses)) return socket.destroy();
     webSockets.handleUpgrade(req, socket, head, client => webSockets.emit('connection', client));
   });
 
@@ -128,16 +122,19 @@ function makeGame(room) {
   return { game, webSockets };
 }
 
-async function createRoom(port, name) {
+async function createRoom(port, name, title, capacity) {
   if (active || starting) throw new Error('На этом лаунчере уже открыта комната.');
   if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Укажите порт от 1024 до 65535.');
   if (port === launcher.address().port) throw new Error('Этот порт уже занят лаунчером. Выберите другой порт.');
   if (typeof name !== 'string' || !name.trim()) throw new Error('Введите имя игрока.');
+  if (typeof title !== 'string' || !title.trim() || title.trim().length > 48) throw new Error('Введите название комнаты до 48 символов.');
+  if (![2, 3, 4].includes(capacity)) throw new Error('Выберите от 2 до 4 игроков.');
   starting = true;
   try {
     const session = identity();
-    const room = new LanRoom(session, name, starter, performance.now());
-    const { game, webSockets } = makeGame(room);
+    const room = new LanRoom(session, name, starter, performance.now(), title.trim(), capacity);
+    const routing = await roomNetwork(port);
+    const { game, webSockets } = makeGame(room, routing);
     await new Promise((resolve, reject) => {
       game.once('error', reject);
       game.listen(port, '0.0.0.0', resolve);
@@ -147,13 +144,8 @@ async function createRoom(port, name) {
       if (error.code === 'EACCES') throw new Error('Нет доступа к этому порту.');
       throw error;
     });
-    let addresses = [];
-    try { addresses = advertisedAddresses(networkInterfaces(), port); } catch { /* Android may restrict interface enumeration. */ }
-    if (!addresses.length && /^\d{1,3}(\.\d{1,3}){3}$/.test(process.env.CARDRIVE_ROOM_IP ?? '')) {
-      addresses = [{ address: process.env.CARDRIVE_ROOM_IP + ':' + port, vpn: false, adapter: 'Wi-Fi' }];
-    }
-    active = { room, game, webSockets, addresses, endpoint: '127.0.0.1:' + port };
-    return { session, endpoint: active.endpoint, addresses };
+    active = { room, game, webSockets, port, routing, endpoint: '127.0.0.1:' + port };
+    return { session, endpoint: active.endpoint, ...routing };
   } finally { starting = false; }
 }
 
@@ -167,12 +159,19 @@ const launcher = createServer({ requestTimeout: 15000 }, async (req, res) => {
     const path = new URL(req.url, 'http://localhost').pathname;
     if (serveGame(req, res)) return;
     if (req.method === 'GET' && path === '/launcher/info') {
-      return json(res, 200, { version: LAN_VERSION, room: !!active && !active.room.closed, addresses: active?.addresses ?? [] });
+      const current = active;
+      if (current && !current.room.closed) {
+        Object.assign(current.routing, await roomNetwork(current.port));
+        if (current === active && !current.room.closed) {
+          return json(res, 200, { version: LAN_VERSION, room: true, ...current.routing });
+        }
+      }
+      return json(res, 200, { version: LAN_VERSION, room: false, addresses: [] });
     }
     if (req.method === 'POST' && path === '/launcher/start') {
       if (req.headers.origin !== requestHost.origin) return json(res, 403, { error: 'Откройте CarDrive через лаунчер.' });
       const input = await body(req);
-      return json(res, 201, await createRoom(input?.port, input?.name));
+      return json(res, 201, await createRoom(input?.port, input?.name, input?.title, input?.capacity));
     }
     return json(res, 404, { error: 'Адрес не найден.' });
   } catch (error) {

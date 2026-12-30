@@ -82,7 +82,10 @@ export class LanRoom {
   private time: number;
   closed = false;
 
-  constructor(host: Session, name: string, private readonly starter: Layout, now: number) {
+  constructor(host: Session, name: string, private readonly starter: Layout, now: number,
+    private readonly title = 'CarDrive', private readonly capacity = 4) {
+    if (!title.trim() || title.length > 48) throw new Error('Укажите название комнаты до 48 символов.');
+    if (!Number.isInteger(capacity) || capacity < 2 || capacity > 4) throw new Error('В комнате может быть от 2 до 4 игроков.');
     this.host = host.player;
     this.layout = starter;
     this.network = compileRace(starter, this.settings.magnet);
@@ -92,7 +95,7 @@ export class LanRoom {
 
   join(session: Session, name: string, now: number) {
     if (this.closed || this.phase !== 'lobby') throw new Error('Заезд уже начался. Дождитесь возвращения в комнату.');
-    if (this.members.size >= Math.min(4, this.network.count)) throw new Error('В комнате больше нет свободных дорожек.');
+    if (this.members.size >= this.capacity) throw new Error('Комната заполнена. Свободных дорожек нет.');
     const trimmed = name.trim().slice(0, 24);
     if (!trimmed) throw new Error('Введите имя игрока.');
     const seats = new Set([...this.members.values()].map(member => member.seat));
@@ -141,7 +144,7 @@ export class LanRoom {
 
   private lobby(): Lobby {
     return {
-      host: this.host, phase: this.phase, epoch: this.epoch, settings: this.settings,
+      title: this.title, capacity: this.capacity, host: this.host, phase: this.phase, epoch: this.epoch, settings: this.settings,
       track: { name: this.layout.name, lanes: this.network.count, pieces: this.layout.pieces.length, revision: this.revision },
       members: [...this.members.values()].map(p => ({
         id: p.player, name: p.name, lane: p.seat, connected: p.connected.size > 0, ready: p.ready,
@@ -223,7 +226,7 @@ export class LanRoom {
       case 'track': {
         const layout = command.layout === undefined ? this.starter : safeLayout(command.layout);
         const net = compileRace(layout, this.settings.magnet);
-        if (net.count < this.members.size) throw new Error('На трассе недостаточно дорожек для всех участников.');
+        if (net.count < this.capacity) throw new Error('На трассе меньше дорожек, чем мест в комнате.');
         this.layout = layout;
         this.network = net;
         this.revision++;

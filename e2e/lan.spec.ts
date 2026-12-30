@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { expect, test } from '@playwright/test';
 
 test('connects four players in CarDrive over WebSocket on a chosen port', async ({ browser }) => {
-  test.setTimeout(85_000);
+  test.setTimeout(235_000);
   const parent = await realpath(tmpdir());
   const directory = await mkdtemp(join(parent, 'cardrive-lan-test-'));
   await Promise.all(['CarDrive-LAN.mjs', 'CarDrive.html'].map(file => copyFile(resolve(file), join(directory, file))));
@@ -40,13 +40,23 @@ test('connects four players in CarDrive over WebSocket on a chosen port', async 
     await pages[0].goto(localUrl);
     await pages[0].getByRole('button', { name: 'Создать комнату', exact: true }).click();
     await pages[0].locator('#lan-player').fill('Хост');
+    await pages[0].locator('#lan-name').fill('Ночная гонка');
+    await pages[0].locator('#lan-capacity').selectOption('4');
     await pages[0].locator('#lan-port').fill(new URL(localUrl).port);
     await pages[0].locator('#lan-create').click();
     await expect(pages[0].locator('#multiplayer-info')).toContainText('порт уже занят');
     await pages[0].locator('#lan-port').fill(String(port));
     await pages[0].locator('#lan-create').click();
     await expect(pages[0].locator('#lan-members')).toContainText('Хост');
-    const address = await pages[0].locator('#lan-share-address').inputValue() || '127.0.0.1:' + port;
+    const addressChoice = pages[0].locator('#lan-share-address');
+    if (process.env.CARDRIVE_TEST_TAILSCALE === '1') {
+      const option = addressChoice.locator('option').filter({ hasText: / · Tailscale$/ }).first();
+      await expect(option).toHaveCount(1);
+      await addressChoice.selectOption(await option.getAttribute('value') ?? '');
+    }
+    const address = await addressChoice.inputValue();
+    expect(address).not.toMatch(/^127\./);
+    console.log('Интерфейс комнаты: ' + (await addressChoice.locator('option:checked').innerText()).split(' · ').at(-1));
     expect(address).toContain(':' + port);
     for (let i = 1; i < 4; i++) {
       const page = pages[i];
@@ -67,6 +77,8 @@ test('connects four players in CarDrive over WebSocket on a chosen port', async 
       expect(sockets).toContain('ws://' + address + '/room');
     }
     await expect(pages[0].locator('#lan-members li')).toHaveCount(4);
+    await expect(pages[1].locator('#lan-title')).toHaveText('Ночная гонка');
+    await expect(pages[1].locator('#lan-track-name')).toContainText('4 из 4 игроков');
     await pages[0].locator('#lan-laps').fill('2');
     await pages[0].locator('#lan-magnet').fill('100');
     await pages[0].getByRole('button', { name: 'Применить настройки' }).click();
@@ -100,8 +112,20 @@ test('connects four players in CarDrive over WebSocket on a chosen port', async 
     await expect(mobile.locator('#race')).toBeVisible({ timeout: 15000 });
     await expect(mobile.locator('#lane')).toHaveText('D');
     await expect(mobile.locator('#race-time')).not.toHaveText('0:00.000');
-    await pages[0].getByRole('button', { name: 'Завершить заезд' }).click();
-    await expect(mobile.locator('#multiplayer')).toBeVisible();
+    await pages[0].getByRole('button', { name: 'К гонке' }).click();
+    await Promise.all(pages.map((page, i) => page.evaluate(target => {
+      const send = (type: 'keydown' | 'keyup', code: string) =>
+        window.dispatchEvent(new KeyboardEvent(type, { code, cancelable: true }));
+      const speed = document.getElementById('speed')!;
+      window.setInterval(() => {
+        const value = Number(speed.textContent);
+        send(value < target ? 'keydown' : 'keyup', 'KeyW');
+        send(value > target + 2 ? 'keydown' : 'keyup', 'KeyS');
+      }, 40);
+    }, 39 - i)));
+    await Promise.all(pages.map(page => expect(page.locator('#race-banner')).toHaveText(/Победа!|Финиш · место/, { timeout: 190_000 })));
+    await pages[0].getByRole('button', { name: 'В комнату' }).click();
+    await expect(pages[0].locator('#lan-results li')).toHaveCount(4);
     expect(errors).toEqual([]);
   } finally {
     await Promise.all(contexts.map(context => context.close()));

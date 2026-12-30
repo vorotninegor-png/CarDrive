@@ -1,14 +1,14 @@
 import { expect, it } from 'vitest';
 import { buildTrack } from '../src/generator';
 import { LanRoom } from '../src/lan/room';
-import { advertisedAddresses, roomAddress } from '../src/lan/address';
+import { advertisedAddresses, allowsRoomOrigin, connectionEndpoint, roomAddress, secureAddresses, tailscaleIdentity } from '../src/lan/address';
 import type { DriverState, LanEvent, Lobby, RaceFrame } from '../src/lan/protocol';
 
 it('keeps four authoritative cars synchronized through a reconnect and a full race', () => {
   const members = Array.from({ length: 4 }, (_, i) => ({ player: 'p' + i, token: 't' + i }));
   const layout = buildTrack(28, 2, 4, 50, 8731).layout;
   let now = 100;
-  const room = new LanRoom(members[0], 'Хост', layout, now);
+  const room = new LanRoom(members[0], 'Хост', layout, now, 'Ночная гонка', 4);
   const lobbies: (Lobby | undefined)[] = [];
   const frames: (RaceFrame | undefined)[] = [];
   const listener = (i: number) => (event: LanEvent) => {
@@ -21,6 +21,7 @@ it('keeps four authoritative cars synchronized through a reconnect and a full ra
   expect(() => room.command('t1', { type: 'start' }, now)).toThrow('хост');
   room.command('t0', { type: 'track', layout: { ...layout, name: 'Проверочная' } }, now);
   room.command('t0', { type: 'settings', settings: { laps: 2, magnet: 100, autoRight: true } }, now);
+  expect(lobbies[3]).toMatchObject({ title: 'Ночная гонка', capacity: 4 });
   expect(lobbies[3]?.track.name).toBe('Проверочная');
   expect(room.track('t2').pieces).toEqual(layout.pieces);
   members.forEach(({ token }) => room.command(token, { type: 'ready', ready: true }, now));
@@ -60,16 +61,40 @@ it('keeps four authoritative cars synchronized through a reconnect and a full ra
   expect(results.every((d: DriverState) => d.laps === 2 && d.elapsed > 0 && d.best !== null && d.position.every(Number.isFinite))).toBe(true);
 });
 
-it('prefers Radmin addresses and validates numeric IP and port', () => {
+it('detects Tailscale, Radmin and LAN addresses in priority order and validates TLS endpoints', () => {
+  const { ips, dns } = tailscaleIdentity({ BackendState: 'Running', TailscaleIPs: ['100.85.12.34', 'fd7a::1'],
+    Self: { DNSName: 'pc.tailnet.ts.net.' } });
   const addresses = advertisedAddresses({
     WiFi: [{ family: 'IPv4', internal: false, address: '192.168.0.12' }],
     'Radmin VPN': [{ family: 4, internal: false, address: '26.45.67.89' }],
     Loopback: [{ family: 'IPv4', internal: true, address: '127.0.0.1' }],
-  }, 7777);
-  expect(addresses.map(entry => [entry.address, entry.vpn])).toEqual([
-    ['26.45.67.89:7777', true], ['192.168.0.12:7777', false],
+  }, 7777, ips);
+  expect(addresses.map(entry => [entry.address, entry.kind])).toEqual([
+    ['100.85.12.34:7777', 'tailscale'], ['26.45.67.89:7777', 'radmin'], ['192.168.0.12:7777', 'lan'],
   ]);
+  const authority = 'pc.tailnet.ts.net:8443';
+  const serve = { TCP: { 8443: { HTTPS: true } }, Web: { [authority]: { Handlers: { '/': { Proxy: 'http://127.0.0.1:7777' } } } } };
+  expect(secureAddresses(serve, dns, 7777)).toMatchObject([{ address: authority, kind: 'wss' }]);
+  expect(secureAddresses(serve, dns, 7778)).toEqual([]);
+  expect(secureAddresses({ ...serve, AllowFunnel: { [authority]: true } }, dns, 7777)).toEqual([]);
+  expect(connectionEndpoint(authority, true)).toBe('wss://' + authority);
+  const headers = { origin: 'https://vorotninegor-png.github.io', host: '127.0.0.1:7777',
+    'x-forwarded-host': authority, 'x-forwarded-proto': 'https' };
+  const tls = secureAddresses(serve, dns, 7777);
+  expect(allowsRoomOrigin(headers, '127.0.0.1', tls)).toBe(true);
+  expect(allowsRoomOrigin(headers, '100.85.12.10', tls)).toBe(false);
+  expect(allowsRoomOrigin({ ...headers, origin: 'https://other.example' }, '127.0.0.1', tls)).toBe(false);
+  expect(allowsRoomOrigin({ ...headers, origin: 'null', 'tailscale-funnel-request': '?1' }, '127.0.0.1', tls)).toBe(false);
+  expect(connectionEndpoint('ws://100.85.12.34:7777', false)).toBe('ws://100.85.12.34:7777');
+  expect(() => connectionEndpoint('100.85.12.34:7777', true)).toThrow('HTTPS');
+  expect(() => connectionEndpoint('pc.tailnet.ts.net:99999', true)).toThrow('порт');
   expect(roomAddress('26.45.67.89:7777')).toBe('26.45.67.89:7777');
   expect(() => roomAddress('26.400.67.89:7777')).toThrow('порт');
   expect(() => roomAddress('https://example.com')).toThrow('IP:PORT');
+});
+
+it('enforces the host-selected two-player room limit', () => {
+  const room = new LanRoom({ player: 'host', token: 'host' }, 'Хост', buildTrack(28, 2, 4, 50, 8731).layout, 0, 'Дуэль', 2);
+  room.join({ player: 'guest', token: 'guest' }, 'Гость', 100);
+  expect(() => room.join({ player: 'extra', token: 'extra' }, 'Лишний', 200)).toThrow('Комната заполнена');
 });

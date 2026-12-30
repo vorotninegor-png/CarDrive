@@ -27,7 +27,9 @@
   <section id="multiplayer" class="panel secondary" aria-labelledby="lan-title" hidden>
     <h2 id="lan-title">Создать комнату</h2>
     <form id="lan-enter">
-      <label id="lan-remote" hidden>Адрес комнаты <input id="lan-address" type="text" inputmode="url" autocomplete="off" placeholder="26.45.67.89:7777"></label>
+      <label id="lan-remote" hidden>IP:PORT или DNS Tailscale <input id="lan-address" type="text" inputmode="url" autocomplete="off" placeholder="100.85.12.34:7777"></label>
+      <label id="lan-name-label">Название комнаты <input id="lan-name" type="text" maxlength="48" value="Комната CarDrive"></label>
+      <label id="lan-capacity-label">Лимит игроков <select id="lan-capacity"><option>2</option><option>3</option><option selected>4</option></select></label>
       <label id="lan-port-label">Порт комнаты <input id="lan-port" type="number" inputmode="numeric" min="1024" max="65535" value="7777"></label>
       <label>Имя игрока <input id="lan-player" type="text" maxlength="24" autocomplete="nickname" value="Игрок" required></label>
       <div class="actions">
@@ -41,6 +43,11 @@
         <label id="lan-share-choice">Адрес комнаты <select id="lan-share-address"></select></label>
         <p id="lan-share-text" aria-live="polite"></p>
         <button id="lan-copy" type="button">Скопировать адрес</button>
+        <button id="lan-refresh" type="button">Обновить адреса</button>
+        <div id="lan-secure" hidden>
+          <p>Для подключения с HTTPS-страницы включите Tailscale Serve на хосте, затем обновите адреса.</p>
+          <label>Команда для хоста <input id="lan-serve-command" type="text" readonly></label>
+        </div>
       </div>
       <ul id="lan-members" class="lan-list" aria-label="Участники"></ul>
       <div id="lan-host-settings" hidden>
