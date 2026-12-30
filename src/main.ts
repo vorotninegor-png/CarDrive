@@ -11,7 +11,6 @@ import { Driver, pointIndex } from './driver';
 import { bestLap, exportLayout, forget, history, parseLayout, saved, store } from './storage';
 import { elementColors, view } from './view';
 import { lanPanel } from './lan/panel';
-import { DriveAudio } from './drive-audio';
 import type { LanPlayback, OnlineCar, RaceReadout } from './lan/playback';
 import './style.css';
 
@@ -32,7 +31,6 @@ const timeText = (ms: number) => {
 
 function start() {
   const graphics = view(find('scene'));
-  const driveAudio = new DriveAudio();
   const fullscreen = button('fullscreen');
   const keys = new Set<string>();
   const pedals = { gas: false, brake: false };
@@ -58,18 +56,6 @@ function start() {
   function rememberSetting(key: string, value: string) {
     try { localStorage.setItem('cardrive.rails.' + key, value); } catch {}
   }
-  const driveVolume = input('drive-volume');
-  const savedVolume = Number(setting('driveVolume') ?? 40);
-  driveVolume.value = String(Number.isFinite(savedVolume) ? Math.min(100, Math.max(0, savedVolume)) : 40);
-  function adjustDriveVolume() {
-    find('drive-volume-value').textContent = driveVolume.value + '%';
-    driveAudio.setVolume(driveVolume.valueAsNumber / 100);
-  }
-  adjustDriveVolume();
-  driveVolume.oninput = () => {
-    adjustDriveVolume();
-    rememberSetting('driveVolume', driveVolume.value);
-  };
   autoRight.checked = setting('autoRight') !== 'false';
   const strength = Number(setting('magnet') ?? 50);
   magnet.value = String(Number.isFinite(strength) ? Math.min(100, Math.max(0, strength)) : 50);
@@ -171,7 +157,6 @@ function start() {
     hudTime = 0;
   }
   function clearControls() {
-    driveAudio.quiet();
     if (lanActive) lan.client.input(false, true);
     keys.clear();
     pedalKeys.clear();
@@ -206,7 +191,6 @@ function start() {
     button('back').hidden = !navigation.length;
     for (const name of sectionNames) find(name).hidden = name !== next;
     if (next === 'race') {
-      if (navigator.userActivation?.isActive) driveAudio.unlock();
       if (!lanActive && (!returning || !resumable)) resetRace();
       cameraMode(returning ? resumeCamera : 'chase');
     } else {
@@ -637,13 +621,11 @@ function start() {
     pedal.onpointerdown = event => {
       if (event.button !== 0 || screen !== 'race') return;
       event.preventDefault();
-      driveAudio.unlock();
       pedal.setPointerCapture(event.pointerId);
       pedalPointers[key].add(event.pointerId);
       syncPedal(key);
     };
     pedal.onpointerup = pedal.onpointercancel = pedal.onlostpointercapture = event => {
-      if (event.type === 'pointerup' && screen === 'race') driveAudio.unlock();
       pedalPointers[key].delete(event.pointerId);
       syncPedal(key);
     };
@@ -652,10 +634,8 @@ function start() {
       if (event.code !== 'Space' && event.code !== 'Enter') return;
       event.preventDefault();
       event.stopPropagation();
-      if (event.type === 'keydown') {
-        if (!event.repeat) driveAudio.unlock();
-        pedalKeys.add(key);
-      } else pedalKeys.delete(key);
+      if (event.type === 'keydown') pedalKeys.add(key);
+      else pedalKeys.delete(key);
       syncPedal(key);
     };
     pedal.onblur = () => { pedalKeys.delete(key); syncPedal(key); };
@@ -665,7 +645,6 @@ function start() {
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || dialog.open) return;
     if (screen === 'race' && driveKeys.includes(event.code)) {
       event.preventDefault();
-      if (!event.repeat) driveAudio.unlock();
       keys.add(event.code);
     }
     if (event.repeat) return;
@@ -762,9 +741,8 @@ function start() {
               const others = cars.filter(car => car !== player);
               hudTime += dt;
               if (hudTime > .035) { hudTime = 0; updateHud(player, others, player); }
-              driveAudio.update(player.speed, gas, lan.client.online && player.state === 'driving', player.braking ?? false);
               graphics.frame(player, dt, player.braking ?? false, others);
-            } else driveAudio.quiet();
+            }
           }
           requestAnimationFrame(animate);
           return;
@@ -776,7 +754,6 @@ function start() {
           if (launched) rivals.forEach((rival, i) => rival.step(controllers[i](rival, 1 / 120), 1 / 120));
           budget -= 1 / 120;
         }
-        driveAudio.update(driver.speed, gas, driver.state === 'driving', brake);
         if (driver.best !== null && driver.best !== recordWritten) {
           recordWritten = driver.best;
           bestLap(layout, driver.best);
