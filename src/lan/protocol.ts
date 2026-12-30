@@ -2,7 +2,7 @@ import type { DrivingState } from '../driver';
 import type { margin } from '../dynamics';
 import type { Layout } from '../track';
 
-export const LAN_VERSION = 1;
+export const LAN_VERSION = 2;
 export const MAX_LAN_PAYLOAD = 2_000_000;
 export type RacePhase = 'lobby' | 'countdown' | 'racing' | 'finished';
 export interface RaceSettings { laps: number; magnet: number; autoRight: boolean }
@@ -54,7 +54,7 @@ export interface RaceFrame {
 export type LanEvent =
   | { type: 'lobby'; data: Lobby }
   | { type: 'race'; data: RaceFrame }
-  | { type: 'closed' };
+  | { type: 'closed'; reason?: string };
 
 export type Command =
   | { type: 'ready'; ready: boolean }
@@ -66,4 +66,15 @@ export type Command =
   | { type: 'leave' };
 
 export interface Session { player: string; token: string }
-export interface ServerInfo { version: number; canCreate: boolean; room: boolean; addresses: string[] }
+export interface RoomAddress { address: string; vpn: boolean; adapter: string }
+export interface LauncherInfo { version: number; room: boolean; addresses: RoomAddress[] }
+export interface CreatedRoom { session: Session; endpoint: string; addresses: RoomAddress[] }
+export type ClientPacket =
+  | { type: 'join'; version: number; name: string }
+  | { type: 'resume'; version: number; token: string }
+  | { type: 'command'; request: number; command: Command };
+export type ServerPacket = LanEvent
+  | { type: 'welcome'; session: Session }
+  | { type: 'track'; data: Layout; revision: number }
+  | { type: 'reply'; request: number; error?: string }
+  | { type: 'error'; message: string };

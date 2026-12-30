@@ -1,7 +1,7 @@
 import type { Layout } from '../track';
 import { LanClient } from './client';
 import { LanPlayback } from './playback';
-import type { Command, Lobby, RaceFrame, ServerInfo } from './protocol';
+import type { Command, LauncherInfo, Lobby, RaceFrame } from './protocol';
 
 const node = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const button = (id: string) => node<HTMLButtonElement>(id);
@@ -16,10 +16,9 @@ export function lanPanel(options: {
 }) {
   let lobby: Lobby | null = null;
   let race: RaceFrame | null = null;
-  let info: ServerInfo | null = null;
+  let info: LauncherInfo | null = null;
+  let mode: 'create' | 'join' = 'create';
   let playback = new LanPlayback();
-  let track: { layout: Layout; revision: number } | null = null;
-  let trackPromise: Promise<void> | null = null;
   let seenEpoch = -1;
   let trackList: ReturnType<typeof options.tracks> = [];
   let previousSettings = '';
@@ -30,11 +29,11 @@ export function lanPanel(options: {
     if (event.type === 'closed') {
       lobby = null;
       race = null;
-      track = null;
       seenEpoch = -1;
       playback = new LanPlayback();
       options.end();
-      status('Соединение с комнатой закрыто.');
+      status(event.reason ?? 'Соединение с комнатой закрыто.');
+      if (mode === 'create') void client.info().then(value => { info = value; render(); });
     } else if (event.type === 'lobby') {
       const wasRacing = lobby !== null && lobby.phase !== 'lobby';
       if (lobby?.epoch !== event.data.epoch) playback = new LanPlayback();
@@ -64,14 +63,16 @@ export function lanPanel(options: {
     const member = lobby?.members.find(p => p.id === client.session?.player);
     const host = lobby?.host === member?.id && member !== undefined;
     const waiting = lobby?.phase === 'lobby';
+    node('lan-title').textContent = lobby ? 'Комната CarDrive' : mode === 'create' ? 'Создать комнату' : 'Подключиться к комнате';
     node('lan-enter').hidden = !!lobby;
     node('lan-room').hidden = !lobby;
     input('lan-player').disabled = !!client.session;
-    button('lan-create').hidden = !info?.canCreate || !!client.session || info.room;
+    button('lan-create').hidden = mode !== 'create';
+    button('lan-create').disabled = joining || !!client.session || !info || info.room;
+    button('lan-connect').hidden = mode !== 'join';
     button('lan-connect').disabled = joining || !!client.session;
-    node('lan-remote').hidden = !!info;
-    node('lan-player-label').hidden = !info;
-    button('lan-connect').textContent = info ? 'Подключиться к комнате' : 'Открыть адрес хоста';
+    node('lan-remote').hidden = mode !== 'join';
+    node('lan-port-label').hidden = mode !== 'create';
     if (!lobby) return;
 
     node('lan-track-name').textContent = lobby.track.name + ' · ' + lobby.track.lanes + ' дор. · ' + lobby.settings.laps + ' круг.';
@@ -85,7 +86,8 @@ export function lanPanel(options: {
       row.append(name, state);
       return row;
     }));
-    node('lan-share').hidden = !host || !info?.addresses.length;
+    node('lan-share').hidden = !host;
+    shareAddresses();
     node('lan-host-settings').hidden = !host || !waiting;
     const settings = JSON.stringify(lobby.settings);
     if (settings !== previousSettings) {
@@ -114,64 +116,62 @@ export function lanPanel(options: {
     }));
   }
 
+  function showAddress() {
+    const address = select('lan-share-address').value;
+    node('lan-share-text').textContent = address || 'IP не определён автоматически. Узнайте IP телефона или компьютера в настройках сети и добавьте порт комнаты.';
+  }
+
+  function shareAddresses() {
+    const list = select('lan-share-address');
+    const selected = list.value;
+    const entries = client.addresses;
+    list.replaceChildren(...entries.map(item => new Option(item.address + (item.vpn ? ' · Radmin VPN' : ' · LAN'), item.address)));
+    if (entries.some(item => item.address === selected)) list.value = selected;
+    node('lan-share-choice').hidden = !entries.length;
+    button('lan-copy').hidden = !entries.length;
+    showAddress();
+  }
+
   async function show() {
     trackList = options.tracks();
     select('lan-track-choice').replaceChildren(new Option('Клубная трасса', ''),
       ...trackList.map((item, index) => new Option(item.name, String(index))));
+    render();
     info = await client.info();
-    select('lan-share-address').replaceChildren(...(info?.addresses ?? []).map(address => new Option(address, address)));
-    if (info) {
-      if (client.session) {
-        client.connect();
-        status(client.online ? 'Подключено к хосту.' : 'Восстановление соединения…');
-      } else status(info.room ? 'Комната доступна.' : 'Хост должен создать комнату.');
-    } else status('Откройте в браузере локальный адрес хоста или запустите CarDrive-LAN на компьютере.');
+    if (client.session) {
+      client.connect();
+      status(client.online ? 'Подключено к хосту.' : 'Восстановление соединения…');
+    } else if (mode === 'join') status('Введи IP:PORT комнаты, который показан у хоста.');
+    else if (!info) status('Запусти CarDrive-LAN через лаунчер, чтобы открыть порт комнаты.');
+    else if (info.room) status('У этого лаунчера уже есть активная комната.');
+    else status('Укажи порт и создай комнату.');
     render();
   }
 
-  function goToHost() {
-    const address = input('lan-address').value.trim();
-    if (!address) throw new Error('Введите локальный адрес хоста.');
-    const url = new URL(address.includes('://') ? address : 'http://' + address);
-    if (url.protocol !== 'http:' || url.username || url.password) throw new Error('Укажите адрес вида http://192.168.1.10:5179.');
-    if (!address.includes('://') && !url.port) url.port = '5179';
-    location.assign(url.origin + '/?lan');
-  }
-
-  async function enter(create: boolean) {
+  async function enter() {
     if (joining || client.session) return;
+    const name = input('lan-player').value.trim();
+    if (!name) { status('Введите имя игрока.'); return; }
+    if (mode === 'create' && !input('lan-port').reportValidity()) return;
     joining = true;
+    render();
+    status(mode === 'create' ? 'Запуск сервера…' : 'Подключение к комнате…');
     try {
-      if (!info) goToHost();
-      else {
-        const name = input('lan-player').value.trim();
-        await client.join(name, create);
-        status('Подключение…');
-      }
+      if (mode === 'create') await client.create(name, input('lan-port').valueAsNumber);
+      else await client.join(input('lan-address').value, name);
+      status('Подключено к хосту.');
     } catch (error) {
       status((error as Error).message);
     } finally { joining = false; render(); }
   }
 
-  async function openRace() {
-    if (!lobby || lobby.phase === 'lobby' || !client.session) return;
-    if (trackPromise) return trackPromise;
-    const { epoch, track: { revision } } = lobby;
-    const token = client.session.token;
-    status('Загрузка трассы…');
-    trackPromise = (async () => {
-      try {
-        const layout = track?.revision === revision ? track.layout : await client.track();
-        if (client.session?.token !== token || lobby?.epoch !== epoch || lobby.phase === 'lobby' || !options.isLobby()) return;
-        track = { layout, revision };
-        options.launch(layout, playback);
-        status('Трасса получена.');
-      } catch (error) {
-        status((error as Error).message);
-      }
-    })();
-    await trackPromise;
-    trackPromise = null;
+  function openRace() {
+    if (!lobby || lobby.phase === 'lobby' || !client.session || !options.isLobby()) return;
+    try {
+      const layout = client.track(lobby.track.revision);
+      options.launch(layout, playback);
+      status('Трасса получена.');
+    } catch (error) { status((error as Error).message); }
   }
 
   async function send(command: Command) {
@@ -179,8 +179,8 @@ export function lanPanel(options: {
     catch (error) { status((error as Error).message); }
   }
 
-  button('lan-connect').onclick = () => void enter(false);
-  button('lan-create').onclick = () => void enter(true);
+  node<HTMLFormElement>('lan-enter').onsubmit = event => { event.preventDefault(); void enter(); };
+  select('lan-share-address').onchange = showAddress;
   button('lan-ready').onclick = () => {
     const p = lobby?.members.find(member => member.id === client.session?.player);
     if (p) void send({ type: 'ready', ready: !p.ready });
@@ -188,10 +188,7 @@ export function lanPanel(options: {
   button('lan-start').onclick = () => void send({ type: 'start' });
   button('lan-stop').onclick = () => void send({ type: 'stop' });
   button('lan-watch').onclick = () => void openRace();
-  button('lan-leave').onclick = async () => {
-    try { await client.leave(); await show(); }
-    catch (error) { status((error as Error).message); }
-  };
+  button('lan-leave').onclick = () => client.leave();
   button('lan-copy').onclick = async () => {
     const address = select('lan-share-address').value;
     try { await navigator.clipboard.writeText(address); status('Адрес скопирован.'); }
@@ -208,7 +205,7 @@ export function lanPanel(options: {
   };
 
   return {
-    show, client,
+    show, client, setMode(value: 'create' | 'join') { mode = value; render(); },
     get lobby() { return lobby; },
     get race() { return race; },
   };

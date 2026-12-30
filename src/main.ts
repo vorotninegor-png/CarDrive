@@ -546,6 +546,9 @@ function start() {
       spinner.hidden = true;
     }
   };
+  document.querySelectorAll<HTMLButtonElement>('[data-lan]').forEach(node => {
+    node.onclick = () => { lan.setMode(node.dataset.lan === 'join' ? 'join' : 'create'); open('multiplayer'); };
+  });
   document.querySelectorAll<HTMLButtonElement>('[data-open]').forEach(node => {
     node.onclick = () => open(node.dataset.open as Screen);
   });

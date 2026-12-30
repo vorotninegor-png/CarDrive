@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { buildTrack } from '../src/generator';
 import { LanRoom } from '../src/lan/room';
+import { advertisedAddresses, roomAddress } from '../src/lan/address';
 import type { DriverState, LanEvent, Lobby, RaceFrame } from '../src/lan/protocol';
 
 it('keeps four authoritative cars synchronized through a reconnect and a full race', () => {
@@ -57,4 +58,18 @@ it('keeps four authoritative cars synchronized through a reconnect and a full ra
   expect(results.map(d => d.place).sort()).toEqual([1, 2, 3, 4]);
   for (const frame of frames) expect(frame?.drivers).toEqual(results);
   expect(results.every((d: DriverState) => d.laps === 2 && d.elapsed > 0 && d.best !== null && d.position.every(Number.isFinite))).toBe(true);
+});
+
+it('prefers Radmin addresses and validates numeric IP and port', () => {
+  const addresses = advertisedAddresses({
+    WiFi: [{ family: 'IPv4', internal: false, address: '192.168.0.12' }],
+    'Radmin VPN': [{ family: 4, internal: false, address: '26.45.67.89' }],
+    Loopback: [{ family: 'IPv4', internal: true, address: '127.0.0.1' }],
+  }, 7777);
+  expect(addresses.map(entry => [entry.address, entry.vpn])).toEqual([
+    ['26.45.67.89:7777', true], ['192.168.0.12:7777', false],
+  ]);
+  expect(roomAddress('26.45.67.89:7777')).toBe('26.45.67.89:7777');
+  expect(() => roomAddress('26.400.67.89:7777')).toThrow('порт');
+  expect(() => roomAddress('https://example.com')).toThrow('IP:PORT');
 });

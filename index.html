@@ -14,7 +14,8 @@
     <h1>Car<span>Drive</span></h1>
     <nav>
       <button class="primary" data-open="race">Играть <span>↗</span></button>
-      <button data-open="multiplayer">Мультиплеер</button>
+      <button data-lan="create">Создать комнату</button>
+      <button data-lan="join">Подключиться к комнате</button>
       <button data-open="generate">Генерация трассы</button>
       <button data-open="editor">Конструктор трассы</button>
       <button data-open="library">Сохранённые трассы</button>
@@ -24,20 +25,21 @@
   </section>
 
   <section id="multiplayer" class="panel secondary" aria-labelledby="lan-title" hidden>
-    <h2 id="lan-title">Мультиплеер</h2>
-    <div id="lan-enter">
-      <p>Подключите устройства к одной сети Wi-Fi. Хост запускает CarDrive-LAN на компьютере.</p>
-      <label id="lan-remote" hidden>Адрес хоста <input id="lan-address" type="text" inputmode="url" autocomplete="off" placeholder="192.168.1.10:5179"></label>
-      <label id="lan-player-label">Имя игрока <input id="lan-player" type="text" maxlength="24" autocomplete="nickname" value="Игрок"></label>
+    <h2 id="lan-title">Создать комнату</h2>
+    <form id="lan-enter">
+      <label id="lan-remote" hidden>Адрес комнаты <input id="lan-address" type="text" inputmode="url" autocomplete="off" placeholder="26.45.67.89:7777"></label>
+      <label id="lan-port-label">Порт комнаты <input id="lan-port" type="number" inputmode="numeric" min="1024" max="65535" value="7777"></label>
+      <label>Имя игрока <input id="lan-player" type="text" maxlength="24" autocomplete="nickname" value="Игрок" required></label>
       <div class="actions">
-        <button id="lan-connect" type="button" class="primary">Подключиться к комнате</button>
-        <button id="lan-create" type="button" hidden>Создать комнату</button>
+        <button id="lan-connect" type="submit" class="primary" hidden>Подключиться</button>
+        <button id="lan-create" type="submit" class="primary">Создать комнату</button>
       </div>
-    </div>
+    </form>
     <div id="lan-room" hidden>
       <p id="lan-track-name"></p>
       <div id="lan-share" hidden>
-        <label>Адрес для игроков <select id="lan-share-address"></select></label>
+        <label id="lan-share-choice">Адрес комнаты <select id="lan-share-address"></select></label>
+        <p id="lan-share-text" aria-live="polite"></p>
         <button id="lan-copy" type="button">Скопировать адрес</button>
       </div>
       <ul id="lan-members" class="lan-list" aria-label="Участники"></ul>

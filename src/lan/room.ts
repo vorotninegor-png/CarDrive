@@ -114,7 +114,10 @@ export class LanRoom {
     return member;
   }
 
-  has(token: string) { return !this.closed && this.members.has(token); }
+  session(token: string): Session {
+    const { player } = this.require(token);
+    return { token, player };
+  }
   track(token: string) { this.require(token); return this.layout; }
 
   attach(token: string, send: Send, now: number) {

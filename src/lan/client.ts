@@ -1,149 +1,225 @@
 import type { Layout } from '../track';
-import { LAN_VERSION, type Command, type LanEvent, type ServerInfo, type Session } from './protocol';
+import { roomAddress } from './address';
+import { LAN_VERSION, type ClientPacket, type Command, type CreatedRoom, type LanEvent, type LauncherInfo,
+  type RoomAddress, type ServerPacket, type Session } from './protocol';
 
-const STORAGE = 'cardrive.lan.session';
+const STORAGE = 'cardrive.websocket.session';
+const CANNOT_CONNECT = 'Не удалось подключиться. Проверьте IP, порт и подключение к общей сети или Radmin VPN.';
+type Saved = { endpoint: string; session: Session };
+type Pending = { resolve: () => void; reject: (error: Error) => void; timer: number };
+type Handshake = Extract<ClientPacket, { type: 'join' | 'resume' }>;
 
-async function fetchWithin(url: string, init: RequestInit, timeout: number) {
+async function fetchWithin(url: string, init: RequestInit = {}) {
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), timeout);
-  try { return await fetch(url, { ...init, signal: controller.signal }); }
+  const timer = window.setTimeout(() => controller.abort(), 4000);
+  try { return await fetch(url, { ...init, signal: controller.signal, cache: 'no-store' }); }
   finally { clearTimeout(timer); }
 }
 
 export class LanClient {
   session: Session | null = null;
   online = false;
-  private source?: EventSource;
+  addresses: RoomAddress[] = [];
+  private endpoint = '';
+  private socket?: WebSocket;
+  private pending = new Map<number, Pending>();
+  private request = 0;
+  private retry = 0;
   private lastInput = 0;
   private sequence = 0;
   private controls = '';
-  private sending = 0;
-  private retry = 0;
+  private layout?: { revision: number; data: Layout };
 
   constructor(private readonly onEvent: (event: LanEvent) => void, private readonly onLink: (online: boolean) => void) {
     try {
-      const session = JSON.parse(sessionStorage.getItem(STORAGE) ?? 'null') as Session | null;
-      if (typeof session?.player === 'string' && typeof session.token === 'string') this.session = session;
+      const saved = JSON.parse(sessionStorage.getItem(STORAGE) ?? 'null') as Saved | null;
+      if (typeof saved?.session.player === 'string' && typeof saved.session.token === 'string') {
+        this.endpoint = roomAddress(saved.endpoint);
+        this.session = saved.session;
+      }
     } catch { /* No stored room. */ }
-    window.addEventListener('offline', () => this.interrupt());
+    window.addEventListener('offline', () => {
+      this.socket?.close();
+      this.setLink(false);
+    });
     window.addEventListener('online', () => this.connect());
   }
 
-  async info(): Promise<ServerInfo | null> {
-    if (location.protocol !== 'http:') return null;
+  private setLink(online: boolean) {
+    if (this.online === online) return;
+    this.online = online;
+    this.onLink(online);
+  }
+
+  async info(): Promise<LauncherInfo | null> {
+    if (location.protocol !== 'http:' || !['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)) return null;
     try {
-      const response = await fetchWithin('/lan/info', {}, 2500);
+      const response = await fetchWithin('/launcher/info');
       if (!response.ok) return null;
-      const info = await response.json() as ServerInfo;
-      return info.version === LAN_VERSION ? info : null;
+      const info = await response.json() as LauncherInfo;
+      if (info.version !== LAN_VERSION) return null;
+      this.addresses = info.addresses;
+      return info;
     } catch { return null; }
   }
 
-  private async request<T>(path: string, value: unknown): Promise<T> {
-    const response = await fetchWithin(path, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(value),
-    }, 4000);
-    const data = await response.json();
+  async create(name: string, port: number) {
+    const response = await fetchWithin('/launcher/start', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, port }),
+    }).catch(() => { throw new Error('Лаунчер недоступен. Запустите CarDrive-LAN и откройте его окно.'); });
     if (!response.ok) {
-      if (response.status === 401 && this.session) this.close();
-      throw new Error(data.error ?? 'Не удалось связаться с хостом.');
+      const error = await response.json().catch(() => null);
+      throw new Error(error?.error ?? 'Лаунчер не смог открыть порт.');
     }
-    return data as T;
+    const created = await response.json() as CreatedRoom;
+    this.addresses = created.addresses;
+    this.endpoint = roomAddress(created.endpoint);
+    this.session = created.session;
+    this.remember();
+    await this.open({ type: 'resume', version: LAN_VERSION, token: created.session.token });
   }
 
-  async join(name: string, create: boolean) {
-    this.session = await this.request<Session>('/lan/join', { version: LAN_VERSION, name, create });
-    try { sessionStorage.setItem(STORAGE, JSON.stringify(this.session)); } catch {}
-    this.connect();
+  async join(address: string, name: string) {
+    if (location.protocol === 'https:') {
+      throw new Error('Откройте скачанный CarDrive.html или игру из лаунчера. Вкладка HTTPS блокирует локальный WebSocket.');
+    }
+    if (!name.trim()) throw new Error('Введите имя игрока.');
+    this.endpoint = roomAddress(address);
+    this.addresses = [];
+    await this.open({ type: 'join', version: LAN_VERSION, name });
   }
 
   connect() {
-    if (!this.session || this.source) return;
+    if (!this.session || this.socket) return;
+    void this.open({ type: 'resume', version: LAN_VERSION, token: this.session.token }).catch(() => this.reconnect());
+  }
+
+  private remember() {
+    try { sessionStorage.setItem(STORAGE, JSON.stringify({ endpoint: this.endpoint, session: this.session })); } catch {}
+  }
+
+  private reconnect() {
     clearTimeout(this.retry);
-    const source = new EventSource('/lan/events?token=' + encodeURIComponent(this.session.token));
-    this.source = source;
-    source.onopen = () => {
-      if (this.source !== source) return;
-      this.online = true;
-      this.onLink(true);
-    };
-    source.onmessage = event => {
-      if (this.source !== source) return;
-      const packet = JSON.parse(event.data) as LanEvent;
-      if (packet.type === 'closed') this.close();
-      else this.onEvent(packet);
-    };
-    source.onerror = () => {
-      if (this.source !== source) return;
-      if (source.readyState === EventSource.CLOSED) this.interrupt();
-      else {
-        this.online = false;
-        this.onLink(false);
-      }
-    };
+    if (this.session && !this.socket) this.retry = window.setTimeout(() => this.connect(), 1000);
   }
 
-  private interrupt() {
-    this.source?.close();
-    this.source = undefined;
-    if (this.online) { this.online = false; this.onLink(false); }
+  private open(handshake: Handshake) {
     clearTimeout(this.retry);
-    if (this.session) this.retry = window.setTimeout(() => void this.checkSession(), 1000);
+    if (this.socket) return Promise.reject(new Error('Подключение уже выполняется.'));
+    return new Promise<void>((resolve, reject) => {
+      let socket: WebSocket;
+      try { socket = new WebSocket('ws://' + this.endpoint + '/room'); }
+      catch { reject(new Error(CANNOT_CONNECT)); return; }
+      this.socket = socket;
+      this.layout = undefined;
+      this.controls = '';
+      let welcomed = false;
+      const deadline = window.setTimeout(() => {
+        reject(new Error(CANNOT_CONNECT));
+        socket.close();
+      }, 7000);
+      socket.onopen = () => socket.send(JSON.stringify(handshake));
+      socket.onmessage = message => {
+        if (this.socket !== socket) return;
+        let packet: ServerPacket;
+        try { packet = JSON.parse(message.data) as ServerPacket; }
+        catch { socket.close(); return; }
+        if (packet.type === 'welcome') {
+          welcomed = true;
+          clearTimeout(deadline);
+          this.session = packet.session;
+          this.remember();
+          this.setLink(true);
+          resolve();
+        } else if (packet.type === 'error') {
+          clearTimeout(deadline);
+          reject(new Error(packet.message));
+          if (handshake.type === 'resume') this.close(packet.message);
+          else socket.close();
+        } else if (packet.type === 'track') {
+          this.layout = { data: packet.data, revision: packet.revision };
+        } else if (packet.type === 'reply') {
+          const request = this.pending.get(packet.request);
+          if (!request) return;
+          clearTimeout(request.timer);
+          this.pending.delete(packet.request);
+          if (packet.error) request.reject(new Error(packet.error));
+          else request.resolve();
+        } else if (packet.type === 'closed') this.close();
+        else this.onEvent(packet);
+      };
+      socket.onclose = () => {
+        clearTimeout(deadline);
+        if (!welcomed) reject(new Error(CANNOT_CONNECT));
+        if (this.socket === socket) {
+          this.socket = undefined;
+          this.setLink(false);
+          this.rejectPending();
+          this.reconnect();
+        }
+      };
+    });
   }
 
-  private async checkSession() {
-    const current = this.session;
-    if (!current || this.source) return;
-    try {
-      const response = await fetchWithin('/lan/session?token=' + encodeURIComponent(current.token), {}, 2500);
-      if (this.session !== current || this.source) return;
-      if (response.status === 401) this.close();
-      else if (response.ok) this.connect();
-      else this.interrupt();
-    } catch { if (this.session === current && !this.source) this.interrupt(); }
-  }
-
-  async track(): Promise<Layout> {
-    if (!this.session) throw new Error('Войдите в комнату.');
-    const response = await fetchWithin('/lan/track?token=' + encodeURIComponent(this.session.token), {}, 5000);
-    if (!response.ok) throw new Error('Не удалось получить трассу с хоста.');
-    return await response.json() as Layout;
+  track(revision: number) {
+    if (this.layout?.revision !== revision) throw new Error('Хост ещё передаёт трассу. Попробуйте открыть гонку снова.');
+    return this.layout.data;
   }
 
   async command(command: Command) {
-    if (!this.session) throw new Error('Войдите в комнату.');
-    await this.request('/lan/action', { token: this.session.token, command });
+    const socket = this.socket;
+    if (!this.online || socket?.readyState !== WebSocket.OPEN) throw new Error('Связь с комнатой потеряна.');
+    const request = ++this.request;
+    await new Promise<void>((resolve, reject) => {
+      const timer = window.setTimeout(() => {
+        this.pending.delete(request);
+        reject(new Error('Хост не ответил на команду.'));
+      }, 4500);
+      this.pending.set(request, { resolve, reject, timer });
+      socket.send(JSON.stringify({ type: 'command', request, command } satisfies ClientPacket));
+    });
   }
 
   input(gas: boolean, brake: boolean, recover = false) {
-    if (!this.online) return;
+    const socket = this.socket;
+    if (!this.online || socket?.readyState !== WebSocket.OPEN || socket.bufferedAmount > 16_000) return;
     const now = performance.now();
     const controls = String(gas) + String(brake);
-    const changed = controls !== this.controls;
-    if (!recover && (now - this.lastInput < 55 && !changed || this.sending >= 2 && !changed)) return;
+    if (!recover && now - this.lastInput < 55 && controls === this.controls) return;
     this.lastInput = now;
     this.controls = controls;
     this.sequence = Math.max(this.sequence + 1, Date.now() * 100);
-    this.sending++;
-    void this.command({ type: 'input', seq: this.sequence, gas, brake, recover })
-      .catch(() => { if (this.session) this.interrupt(); })
-      .finally(() => { this.sending--; });
+    socket.send(JSON.stringify({ type: 'command', request: 0,
+      command: { type: 'input', seq: this.sequence, gas, brake, recover } } satisfies ClientPacket));
   }
 
-  async leave() {
-    if (this.session) await this.command({ type: 'leave' });
+  leave() {
+    const socket = this.socket;
+    if (this.online && socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: 'command', request: 0, command: { type: 'leave' } } satisfies ClientPacket));
+    }
     this.close();
   }
 
-  close() {
+  private rejectPending() {
+    for (const request of this.pending.values()) {
+      clearTimeout(request.timer);
+      request.reject(new Error('Связь с комнатой потеряна.'));
+    }
+    this.pending.clear();
+  }
+
+  close(reason?: string) {
     clearTimeout(this.retry);
-    this.source?.close();
-    this.source = undefined;
+    const socket = this.socket;
+    this.socket = undefined;
+    socket?.close();
+    this.rejectPending();
     this.session = null;
-    this.online = false;
+    this.layout = undefined;
     this.controls = '';
+    this.setLink(false);
     try { sessionStorage.removeItem(STORAGE); } catch {}
-    this.onLink(false);
-    this.onEvent({ type: 'closed' });
+    this.onEvent({ type: 'closed', reason });
   }
 }

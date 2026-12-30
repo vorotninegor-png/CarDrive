@@ -18,6 +18,7 @@ await writeFile('dist/index.html', html);
 
 const server = await build({
   ssr: { noExternal: true },
+  define: { 'process.env.WS_NO_BUFFER_UTIL': 'true', 'process.env.WS_NO_UTF_8_VALIDATE': 'true' },
   build: {
     ssr: 'lan-server.mjs',
     target: 'node20',
