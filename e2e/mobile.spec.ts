@@ -5,6 +5,31 @@ import { expect, test } from '@playwright/test';
 test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
 test('holds and releases the pedals on a phone in portrait and landscape', async ({ page }) => {
+  await page.addInitScript(() => {
+    const probe = { frequency: [] as number[], gain: [] as number[] };
+    Object.assign(window, { driveAudioProbe: probe });
+    const createOscillator = AudioContext.prototype.createOscillator;
+    const createGain = AudioContext.prototype.createGain;
+    const targets = new Map<AudioParam, number[]>();
+    AudioContext.prototype.createOscillator = function () {
+      const oscillator = createOscillator.call(this);
+      targets.set(oscillator.frequency, probe.frequency);
+      return oscillator;
+    };
+    AudioContext.prototype.createGain = function () {
+      const gain = createGain.call(this);
+      targets.set(gain.gain, probe.gain);
+      return gain;
+    };
+    const target = AudioParam.prototype.setTargetAtTime;
+    AudioParam.prototype.setTargetAtTime = function (value, time, constant) {
+      targets.get(this)?.push(value);
+      return target.call(this, value, time, constant);
+    };
+  });
+  const audio = () => page.evaluate(() => (window as Window & {
+    driveAudioProbe: { frequency: number[]; gain: number[] };
+  }).driveAudioProbe);
   await page.goto(pathToFileURL(resolve('CarDrive.html')).href);
   await page.getByRole('button', { name: /^Играть/ }).tap();
   const gas = page.getByRole('button', { name: 'Газ', exact: true });
@@ -30,6 +55,8 @@ test('holds and releases the pedals on a phone in portrait and landscape', async
   expect(portraitHud.y + portraitHud.height).toBeLessThan(portraitGas.y);
   await press(gas);
   await expect(speed).not.toHaveText('0');
+  await expect.poll(async () => Math.max(...(await audio()).frequency)).toBeGreaterThan(190);
+  await expect.poll(async () => Math.max(...(await audio()).gain)).toBeGreaterThan(0);
   await release(gas, true);
 
   for (const viewport of [{ width: 844, height: 390 }, { width: 667, height: 300 }]) {
@@ -54,4 +81,5 @@ test('holds and releases the pedals on a phone in portrait and landscape', async
   await expect(page.locator('#camera')).toHaveText('Первое лицо');
   await page.getByRole('button', { name: '← Назад' }).tap();
   await expect(page.locator('#menu')).toBeVisible();
+  await expect.poll(async () => (await audio()).gain.at(-1)).toBe(0);
 });
