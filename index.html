@@ -14,12 +14,53 @@
     <h1>Car<span>Drive</span></h1>
     <nav>
       <button class="primary" data-open="race">Играть <span>↗</span></button>
+      <button data-open="multiplayer">Мультиплеер</button>
       <button data-open="generate">Генерация трассы</button>
       <button data-open="editor">Конструктор трассы</button>
       <button data-open="library">Сохранённые трассы</button>
       <button data-open="settings">Настройки</button>
     </nav>
     <p id="menu-info" class="status" aria-live="polite"></p>
+  </section>
+
+  <section id="multiplayer" class="panel secondary" aria-labelledby="lan-title" hidden>
+    <h2 id="lan-title">Мультиплеер</h2>
+    <div id="lan-enter">
+      <p>Подключите устройства к одной сети Wi-Fi. Хост запускает CarDrive-LAN на компьютере.</p>
+      <label id="lan-remote" hidden>Адрес хоста <input id="lan-address" type="text" inputmode="url" autocomplete="off" placeholder="192.168.1.10:5179"></label>
+      <label id="lan-player-label">Имя игрока <input id="lan-player" type="text" maxlength="24" autocomplete="nickname" value="Игрок"></label>
+      <div class="actions">
+        <button id="lan-connect" type="button" class="primary">Подключиться к комнате</button>
+        <button id="lan-create" type="button" hidden>Создать комнату</button>
+      </div>
+    </div>
+    <div id="lan-room" hidden>
+      <p id="lan-track-name"></p>
+      <div id="lan-share" hidden>
+        <label>Адрес для игроков <select id="lan-share-address"></select></label>
+        <button id="lan-copy" type="button">Скопировать адрес</button>
+      </div>
+      <ul id="lan-members" class="lan-list" aria-label="Участники"></ul>
+      <div id="lan-host-settings" hidden>
+        <label>Трасса <select id="lan-track-choice"></select></label>
+        <button id="lan-apply-track" type="button">Выбрать трассу</button>
+        <div class="lan-fields">
+          <label>Круги <input id="lan-laps" type="number" min="1" max="99"></label>
+          <label>Магнит, % <input id="lan-magnet" type="number" min="0" max="100"></label>
+        </div>
+        <label class="toggle"><input id="lan-auto-right" type="checkbox"> Автовозврат</label>
+        <button id="lan-apply-settings" type="button">Применить настройки</button>
+      </div>
+      <div class="actions">
+        <button id="lan-ready" type="button">Готов</button>
+        <button id="lan-start" type="button" class="primary" hidden>Запустить гонку</button>
+        <button id="lan-watch" type="button" class="primary" hidden>К гонке</button>
+        <button id="lan-stop" type="button" hidden>Завершить заезд</button>
+        <button id="lan-leave" type="button">Покинуть комнату</button>
+      </div>
+      <ul id="lan-results" class="lan-list" aria-label="Результаты" hidden></ul>
+    </div>
+    <p id="multiplayer-info" class="status" role="status"></p>
   </section>
 
   <section id="generate" class="panel secondary" aria-labelledby="generate-title" hidden>
@@ -79,7 +120,8 @@
 
   <section id="settings" class="panel secondary" aria-labelledby="settings-title" hidden>
     <h2 id="settings-title">Настройки</h2>
-    <label>Качество графики <select id="quality"><option value="high">Высокое</option><option value="fast">Производительность</option></select></label>
+    <label>Качество графики <select id="quality"><option value="auto">Авто</option><option value="high">Высокое</option><option value="fast">Производительность</option></select></label>
+    <label>Разрешение рендера <select id="resolution"><option value="auto">Авто</option><option value="1">100%</option><option value="0.75">75%</option><option value="0.6">60%</option></select></label>
     <label>Сила магнита <output id="magnet-value">50%</output><input id="magnet" type="range" min="0" max="100" value="50"></label>
     <label class="toggle"><input id="auto-right" type="checkbox" checked> Автоматически вернуть машину после аварии</label>
     <label>Соперники в следующем заезде <select id="rival-count"><option>0</option><option>1</option><option>2</option><option>3</option></select></label>

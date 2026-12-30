@@ -10,12 +10,14 @@ import { adhesion, margin, isDriveable, riskBand, riskChances } from './dynamics
 import { Driver, pointIndex } from './driver';
 import { bestLap, exportLayout, forget, history, parseLayout, saved, store } from './storage';
 import { elementColors, view } from './view';
+import { lanPanel } from './lan/panel';
+import type { LanPlayback, OnlineCar, RaceReadout } from './lan/playback';
 import './style.css';
 
 const find = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const button = (id: string) => find<HTMLButtonElement>(id);
 const input = (id: string) => find<HTMLInputElement>(id);
-const sectionNames = ['menu', 'generate', 'editor', 'library', 'settings', 'race'] as const;
+const sectionNames = ['menu', 'generate', 'editor', 'library', 'settings', 'multiplayer', 'race'] as const;
 type Screen = typeof sectionNames[number];
 type Mode = 'chase' | 'first' | 'free';
 const cameraNames: Record<Mode, string> = {
@@ -82,6 +84,18 @@ function start() {
   let clock = performance.now(), budget = 0, hudTime = 0;
   let storageError = '';
   let validation: { network: Network; magnet: number; issue: string } | undefined;
+  let lanActive: { layout: Layout; network: Network; playback: LanPlayback } | null = null;
+  const lan = lanPanel({
+    tracks: () => [{ name: 'Текущая трасса · ' + layout.name, layout }, ...saved().map(item => ({ name: item.layout.name, layout: item.layout }))],
+    launch(track, playback) {
+      const network = compileLayout(track, false);
+      lanActive = { layout: track, network, playback };
+      graphics.replace(network, track);
+      open('race');
+    },
+    end() { if (lanActive) backToRoom(); },
+    isLobby: () => screen === 'multiplayer',
+  });
 
   graphics.replace(course, layout);
   graphics.setMode('free', true);
@@ -143,6 +157,7 @@ function start() {
     hudTime = 0;
   }
   function clearControls() {
+    if (lanActive) lan.client.input(false, true);
     keys.clear();
     pedalKeys.clear();
     for (const key of ['gas', 'brake'] as const) {
@@ -151,34 +166,41 @@ function start() {
     }
   }
   function redrawLabels() {
-    find('course-tag').textContent = layout.name + ' · ' + layout.pieces.length + ' эл. · ' + course.count + ' дор.';
+    const displayed = lanActive?.layout ?? layout;
+    find('course-tag').textContent = displayed.name + ' · ' + displayed.pieces.length + ' эл. · ' + (lanActive?.network.count ?? course.count) + ' дор.';
     document.querySelectorAll<HTMLButtonElement>('[data-open=race]').forEach(node => {
       node.disabled = screen !== 'menu' && !!trackIssue();
       node.title = trackIssue();
     });
   }
   function open(next: Screen, returning = false) {
-    if (next === 'race' && trackIssue()) {
+    if (next === 'race' && !lanActive && trackIssue()) {
       open('editor');
       note(trackIssue());
       return;
     }
     if (!returning && next !== screen) navigation.push(screen);
     clearControls();
+    if (next !== 'race' && lanActive) {
+      lanActive = null;
+      graphics.replace(course, layout);
+    }
     screen = next;
+    button('restart').textContent = lanActive ? 'В комнату' : 'Перезапуск';
     fullscreen.hidden = next !== 'race' || !document.fullscreenEnabled;
     button('back').hidden = !navigation.length;
     for (const name of sectionNames) find(name).hidden = name !== next;
     if (next === 'race') {
-      if (!returning || !resumable) resetRace();
+      if (!lanActive && (!returning || !resumable)) resetRace();
       cameraMode(returning ? resumeCamera : 'chase');
     } else {
       cameraMode('free');
     }
     if (next === 'editor') renderEditor();
     if (next === 'library') renderLibrary();
+    if (next === 'multiplayer') void lan.show();
     redrawLabels();
-    note();
+    if (next !== 'multiplayer') note();
   }
   function renderEditor() {
     trackName.value = layout.name;
@@ -335,10 +357,19 @@ function start() {
     };
     find('palette').append(add);
   }
-  let press = { x: 0, y: 0 };
-  graphics.element.addEventListener('pointerdown', e => { press = { x: e.clientX, y: e.clientY }; });
+  const editorPointers = new Map<number, {x: number; y: number}>();
+  let editorGesture = false;
+  graphics.element.addEventListener('pointerdown', e => {
+    if (screen !== 'editor') return;
+    if (!editorPointers.size) editorGesture = false;
+    editorPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (editorPointers.size > 1) editorGesture = true;
+  });
+  graphics.element.addEventListener('pointercancel', e => { editorPointers.delete(e.pointerId); });
   graphics.element.addEventListener('pointerup', e => {
-    if (screen !== 'editor' || e.button !== 0 || Math.hypot(e.clientX - press.x, e.clientY - press.y) > 5) return;
+    const press = editorPointers.get(e.pointerId);
+    editorPointers.delete(e.pointerId);
+    if (screen !== 'editor' || editorGesture || !press || e.button !== 0 || Math.hypot(e.clientX - press.x, e.clientY - press.y) > 6) return;
     const piece = graphics.pick(e.clientX, e.clientY);
     if (piece < 0) return;
     selected = piece;
@@ -404,8 +435,13 @@ function start() {
     change({ ...layout, pieces: result }, true);
     renderEditor();
   };
-  button('home').onclick = () => open('menu');
+  function backToRoom() {
+    if (navigation.at(-1) === 'multiplayer') navigation.pop();
+    open('multiplayer', true);
+  }
+  button('home').onclick = () => { if (lanActive) backToRoom(); else open('menu'); };
   button('back').onclick = () => {
+    if (lanActive) { backToRoom(); return; }
     const previous = navigation.pop();
     if (previous) open(previous, true);
   };
@@ -425,8 +461,15 @@ function start() {
     fullscreen.setAttribute('aria-label', label);
     fullscreen.title = label;
   });
-  button('restart').onclick = () => { clearControls(); resetRace(); graphics.setMode(camera); };
-  button('recover').onclick = () => driver.recover();
+  button('restart').onclick = () => {
+    if (lanActive) { backToRoom(); return; }
+    clearControls(); resetRace(); graphics.setMode(camera);
+  };
+  function recoverCar() {
+    if (lanActive) lan.client.input(false, true, true);
+    else driver.recover();
+  }
+  button('recover').onclick = recoverCar;
   function cycleCamera() {
     if (screen !== 'race') { graphics.focus(); return; }
     const modes: Mode[] = ['chase', 'first', 'free'];
@@ -558,12 +601,18 @@ function start() {
     rememberSetting('autoRight', String(autoRight.checked));
   };
   const quality = find<HTMLSelectElement>('quality');
-  quality.value = setting('quality') === 'fast' ? 'fast' : 'high';
-  graphics.quality(quality.value === 'high');
-  quality.onchange = () => {
-    graphics.quality(quality.value === 'high');
-    rememberSetting('quality', quality.value);
-  };
+  const resolution = find<HTMLSelectElement>('resolution');
+  const oldQuality = setting('quality');
+  const oldResolution = setting('resolution');
+  quality.value = oldQuality === 'fast' || oldQuality === 'high' ? oldQuality : 'auto';
+  resolution.value = oldResolution && ['1', '0.75', '0.6'].includes(oldResolution) ? oldResolution : 'auto';
+  function adjustGraphics() {
+    const mode = quality.value === 'high' || quality.value === 'fast' ? quality.value : 'auto';
+    graphics.quality(mode, resolution.value === 'auto' ? null : Number(resolution.value));
+  }
+  adjustGraphics();
+  quality.onchange = () => { adjustGraphics(); rememberSetting('quality', quality.value); };
+  resolution.onchange = () => { adjustGraphics(); rememberSetting('resolution', resolution.value); };
   for (const key of ['gas', 'brake'] as const) {
     const pedal = button(key);
     pedal.onpointerdown = event => {
@@ -596,13 +645,14 @@ function start() {
       keys.add(event.code);
     }
     if (event.repeat) return;
-    if (event.code === 'Escape' && screen !== 'menu') open('menu');
+    if (event.code === 'Escape' && screen !== 'menu') { if (lanActive) backToRoom(); else open('menu'); }
     if (event.code === 'KeyC' && screen === 'race') cycleCamera();
-    if (event.code === 'KeyR' && screen === 'race') driver.recover();
+    if (event.code === 'KeyR' && screen === 'race') recoverCar();
   });
   window.addEventListener('keyup', event => keys.delete(event.code));
   window.addEventListener('blur', clearControls);
   window.addEventListener('pagehide', clearControls);
+  window.addEventListener('offline', clearControls);
   document.addEventListener('visibilitychange', () => { if (document.hidden) clearControls(); });
 
   const risk = find<HTMLProgressElement>('risk');
@@ -612,7 +662,7 @@ function start() {
   const forceColors = ['#91e789', '#ffe274', '#ff994d', '#ff5e65'];
   const forceThresholds = [.32, .56, .76, .96];
   const progress = find<HTMLProgressElement>('progress');
-  function updateHud() {
+  function updateHud(driver: RaceReadout, rivals: RaceReadout[], online?: OnlineCar) {
     const value = driver.state === 'crashed' ? 1 : Math.min(1, driver.risk);
     const band = driver.state === 'crashed' ? Math.max(1, riskBand(value)) : riskBand(value);
     const danger = [['Безопасно', '#91e789'], ['Повышен', '#ffe274'], ['Критично', '#ff994d'], ['Высокий риск', '#ff5e65']][band];
@@ -657,13 +707,16 @@ function start() {
     const ahead = rivals.filter(rival => (rival.state === 'finished' || driver.state === 'finished')
       ? rival.state === 'finished' && (driver.state !== 'finished' || rival.elapsed < driver.elapsed)
       : rival.laps + rival.distance / Math.max(1, rival.course.length) > distance).length;
-    find('position').textContent = (ahead + 1) + ' / ' + (rivals.length + 1);
+    find('position').textContent = (online?.place ?? ahead + 1) + ' / ' + (rivals.length + 1);
     button('recover').hidden = driver.state !== 'crashed';
     find('lap-time').textContent = timeText(driver.lapTime);
     find('best').textContent = driver.best === null ? '—' : timeText(driver.best);
     progress.value = driver.course.length ? Math.min(1, driver.distance / driver.course.length) : 0;
     find('percent').textContent = Math.floor(progress.value * 100) + '%';
-    find('race-banner').textContent = driver.state === 'ready' ? (matchMedia('(pointer: coarse)').matches ? 'Удерживайте «Газ», чтобы начать' : 'W или ↑, чтобы начать') :
+    const countdown = online && lan.race?.phase === 'countdown' ? Math.ceil(lan.race.countdown) : 0;
+    find('race-banner').textContent = online && !lan.client.online ? 'Переподключение к хосту…'
+      : countdown ? String(countdown) : online && online.place !== null ? 'Финиш · место ' + online.place
+      : driver.state === 'ready' ? (matchMedia('(pointer: coarse)').matches ? 'Удерживайте «Газ», чтобы начать' : 'W или ↑, чтобы начать') :
       driver.state === 'crashed' ? driver.reason + ' · R — вернуться на трассу' :
       driver.state === 'finished' ? (ahead ? 'Финиш · место ' + (ahead + 1) : rivals.length ? 'Победа!' : 'Заезд завершён') : '';
   }
@@ -675,6 +728,22 @@ function start() {
       const brake = pedals.brake || keys.has('KeyS') || keys.has('ArrowDown') || keys.has('Space');
       if (screen === 'race') {
         const gas = pedals.gas || keys.has('KeyW') || keys.has('ArrowUp');
+        if (lanActive) {
+          const lobby = lan.lobby;
+          if (lobby) {
+            if (lobby.phase === 'racing') lan.client.input(gas, brake);
+            const cars = lanActive.playback.sample(now, lanActive.network.courses, lobby.settings);
+            const player = cars.find(car => car.id === lan.client.session?.player);
+            if (player) {
+              const others = cars.filter(car => car !== player);
+              hudTime += dt;
+              if (hudTime > .035) { hudTime = 0; updateHud(player, others, player); }
+              graphics.frame(player, dt, player.braking ?? false, others);
+            }
+          }
+          requestAnimationFrame(animate);
+          return;
+        }
         if (gas) launched = true;
         budget += dt;
         while (budget >= 1 / 120) {
@@ -687,13 +756,13 @@ function start() {
           bestLap(layout, driver.best);
         }
         hudTime += dt;
-        if (hudTime > .035) { hudTime = 0; updateHud(); }
+        if (hudTime > .035) { hudTime = 0; updateHud(driver, rivals); }
       }
       graphics.frame(driver, dt, brake, screen === 'race' ? rivals : []);
     }
     requestAnimationFrame(animate);
   }
-  open('menu');
+  open(new URLSearchParams(location.search).has('lan') ? 'multiplayer' : 'menu');
   requestAnimationFrame(animate);
 }
 try { start(); }

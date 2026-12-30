@@ -2,7 +2,7 @@
 import {
   ACESFilmicToneMapping, Box3, Quaternion, DoubleSide, Float32BufferAttribute, BoxGeometry, BufferGeometry, Color, CylinderGeometry, DirectionalLight,
   CanvasTexture, FogExp2, GridHelper, Group, HemisphereLight, InstancedMesh, Line, LineSegments, LineBasicMaterial, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial,
-  Object3D, PerspectiveCamera, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, Vector2, Vector3, WebGLRenderer,
+  Object3D, PerspectiveCamera, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, TOUCH, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
@@ -10,7 +10,8 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { BOARD_SIZE } from './board';
 import { DECK_DEPTH, ROAD_HALF_WIDTH, tableSurface, trackSupports } from './supports';
-import { pointIndex, type Driver } from './driver';
+import { pointIndex } from './driver';
+import type { VisualDriver } from './lan/playback';
 import { compileLayout, LANE_SPACE, type Network } from './network';
 import type { Course, Kind, Layout, Piece, TrackPoint } from './track';
 
@@ -119,6 +120,8 @@ export function view(host: HTMLElement) {
   const camera = new PerspectiveCamera(63, 1, .045, 900);
   const orbit = new OrbitControls(camera, renderer.domElement);
   orbit.enableDamping = true;
+  orbit.touches.ONE = TOUCH.ROTATE;
+  orbit.touches.TWO = TOUCH.DOLLY_PAN;
   orbit.dampingFactor = .13;
   orbit.maxDistance = 30000;
   const model = toy();
@@ -148,6 +151,11 @@ export function view(host: HTMLElement) {
   let layout: Layout;
   let mode: 'chase' | 'first' | 'free' = 'free';
   let detail = true;
+  const mobile = matchMedia('(pointer: coarse)').matches;
+  let automatic = true;
+  let scale: number | null = null;
+  let autoScale = 1;
+  let frameAverage = 1 / 60, qualityFrames = 0;
   let overview = true;
   const pivot = new Object3D();
   const basis = new Matrix4();
@@ -161,7 +169,7 @@ export function view(host: HTMLElement) {
 
   function size() {
     const w = Math.max(1, host.clientWidth), h = Math.max(1, host.clientHeight);
-    renderer.setPixelRatio(Math.min(devicePixelRatio, detail ? 1.5 : 1));
+    renderer.setPixelRatio(Math.min(devicePixelRatio, detail ? 1.5 : 1) * (scale ?? autoScale));
     renderer.setSize(w, h);
     camera.aspect = w / h;
     camera.setViewOffset(w, h, overview ? -Math.min(w * .14, 165) : 0, 0, w, h);
@@ -402,8 +410,17 @@ export function view(host: HTMLElement) {
   }
 
   let lastOrbitDistance = Infinity;
-  function frame(driver: Driver, dt: number, braking: boolean, rivals: Driver[] = []) {
+  function frame(driver: VisualDriver, dt: number, braking: boolean, rivals: VisualDriver[] = []) {
     if (!course) return;
+    if (automatic && scale === null && dt > 0) {
+      frameAverage += (dt - frameAverage) * .045;
+      if (++qualityFrames >= 105) {
+        qualityFrames = 0;
+        const target = frameAverage > .024 ? Math.max(.6, autoScale - .12)
+          : frameAverage < .016 ? Math.min(1, autoScale + .06) : autoScale;
+        if (target !== autoScale) { autoScale = target; size(); }
+      }
+    }
     const running = driver.course;
     const i = running.points.length > 1 ? pointIndex(running, driver.distance) : 0;
     const p: TrackPoint | undefined = running.points[i];
@@ -416,6 +433,11 @@ export function view(host: HTMLElement) {
       model.car.position.copy(location).addScaledVector(up, .11);
       if (driver.jumping) model.car.position.copy(driver.airPosition);
       if (driver.state === 'crashed') model.car.position.copy(driver.fallingPosition);
+      if (driver.pose) {
+        model.car.position.copy(driver.pose.position);
+        forward.copy(driver.pose.forward);
+        up.copy(driver.pose.up);
+      }
       model.car.up.copy(up);
       model.car.lookAt(next.copy(model.car.position).add(forward));
       if (driver.state === 'crashed') model.car.rotateZ(driver.elapsed * .11 + driver.fallingPosition.y * .22);
@@ -451,8 +473,16 @@ export function view(host: HTMLElement) {
       toy.car.position.copy(a.position).lerp(b.position, blend).addScaledVector(a.up, .11);
       if (rival.jumping) toy.car.position.copy(rival.airPosition);
       if (rival.state === 'crashed') toy.car.position.copy(rival.fallingPosition);
-      toy.car.up.copy(a.up);
-      toy.car.lookAt(next.copy(toy.car.position).add(a.forward));
+      if (rival.pose) toy.car.position.copy(rival.pose.position);
+      toy.car.up.copy(rival.pose?.up ?? a.up);
+      toy.car.lookAt(next.copy(toy.car.position).add(rival.pose?.forward ?? a.forward));
+      if (rival.state === 'crashed') toy.car.rotateZ(rival.elapsed * .11 + rival.fallingPosition.y * .22);
+      if (rival.righting > 0) {
+        const angle = Math.PI * rival.righting ** 2 * (3 - 2 * rival.righting);
+        toy.car.rotateZ(angle);
+        toy.car.position.addScaledVector(toy.car.up, .72 * Math.sin(angle / 2));
+      }
+      toy.tails.emissiveIntensity = rival.braking ? 2 : .28;
       for (const wheel of toy.wheels) wheel.rotation.x = rival.distance / .25;
     }
     if (mode === 'free') orbit.update();
@@ -509,7 +539,15 @@ export function view(host: HTMLElement) {
     ghost.geometry.computeBoundingSphere();
   }
   return { replace, focus, setMode, frame, pick, preview, element: renderer.domElement,
-    quality(high: boolean) { detail = high; size(); },
+    quality(mode: 'auto' | 'high' | 'fast', resolution: number | null) {
+      automatic = mode === 'auto';
+      detail = mode === 'high' || automatic && !mobile;
+      scale = resolution;
+      autoScale = 1;
+      frameAverage = 1 / 60;
+      qualityFrames = 0;
+      size();
+    },
     stats() { return renderer.info.render; },
   };
 }

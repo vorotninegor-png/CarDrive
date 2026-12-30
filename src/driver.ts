@@ -155,6 +155,7 @@ export class Driver {
       this.laps++;
       if (this.laps >= this.required) {
         this.distance = lapDistance;
+        this.elapsed -= dt * fraction;
         this.speed = 0;
         this.state = 'finished';
         return;

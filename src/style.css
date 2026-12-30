@@ -182,3 +182,17 @@ dialog::backdrop { background: #050d18ad; }
   .drive-hud .race-actions { gap: 3px; }
   .drive-hud button { max-width: 66px; padding-inline: .22rem; }
 }
+
+#multiplayer { width: min(390px, calc(100% - var(--game-left, 10px) - var(--game-right, 10px))); }
+#multiplayer label { margin-top: .55rem; }
+#multiplayer-info { min-height: 1.4em; }
+#lan-share { margin-block: .6rem; }
+.lan-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; }
+.lan-list { padding: 0; margin: .55rem 0; list-style: none; }
+.lan-list li { display: flex; justify-content: space-between; gap: .5rem; padding: .38rem 0; border-bottom: 1px solid #34485d; font-size: .88rem; }
+.lan-list li :first-child { overflow-wrap: anywhere; min-width: 0; }
+.lan-list li :last-child { text-align: right; }
+@media (pointer: coarse) {
+  #multiplayer button, #multiplayer input, #multiplayer select { min-height: 44px; }
+  #palette button, .edit-actions button { min-height: 44px; }
+}

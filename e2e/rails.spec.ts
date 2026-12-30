@@ -18,6 +18,7 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   await page.locator('#magnet').fill('75');
   await page.locator('#rival-count').selectOption('2');
   await page.locator('#quality').selectOption('fast');
+  await page.locator('#resolution').selectOption('0.75');
   await page.locator('#auto-right').uncheck();
   await page.locator('#home').click();
   await page.getByRole('button', { name: 'Генерация трассы', exact: true }).click();
@@ -120,6 +121,7 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   await page.reload();
   await page.getByRole('button', { name: 'Настройки', exact: true }).click();
   await expect(page.locator('#quality')).toHaveValue('fast');
+  await expect(page.locator('#resolution')).toHaveValue('0.75');
   await expect(page.locator('#auto-right')).not.toBeChecked();
   await expect(page.locator('#rival-count')).toHaveValue('2');
   await expect(page.locator('#magnet-value')).toHaveText('60% · 24.0 Н');

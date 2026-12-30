@@ -15,3 +15,15 @@ const html = template.replace('</head>', () => '<style>' + css + '</style></head
   .replace(/  <script>[\s\S]*?<\/body>/, () => '<script>' + script.replace(/<\/script/gi, '<\\/script') + '</script></body>');
 await writeFile('CarDrive.html', html);
 await writeFile('dist/index.html', html);
+
+const server = await build({
+  ssr: { noExternal: true },
+  build: {
+    ssr: 'lan-server.mjs',
+    target: 'node20',
+    minify: true,
+    write: false,
+  },
+});
+const serverOutput = [server].flat()[0].output.find(file => file.type === 'chunk' && file.isEntry);
+await writeFile('CarDrive-LAN.mjs', serverOutput.code);
