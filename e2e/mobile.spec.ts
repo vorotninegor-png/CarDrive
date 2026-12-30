@@ -1,0 +1,47 @@
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { expect, test } from '@playwright/test';
+
+test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+test('holds and releases the pedals on a phone in portrait and landscape', async ({ page }) => {
+  await page.goto(pathToFileURL(resolve('CarDrive.html')).href);
+  await page.getByRole('button', { name: /^Играть/ }).tap();
+  const gas = page.getByRole('button', { name: 'Газ', exact: true });
+  const brake = page.getByRole('button', { name: 'Тормоз', exact: true });
+  const hud = page.locator('.drive-hud');
+  const speed = page.locator('#speed');
+  await expect(page.locator('#race-banner')).toContainText('Удерживайте');
+
+  const cdp = await page.context().newCDPSession(page);
+  async function press(pedal: typeof gas) {
+    const rect = (await pedal.boundingBox())!;
+    await cdp.send('Input.dispatchTouchEvent', {
+      type: 'touchStart', touchPoints: [{ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }],
+    });
+    await expect(pedal).toHaveClass(/pressed/);
+  }
+  async function release(pedal: typeof gas, cancelled = false) {
+    await cdp.send('Input.dispatchTouchEvent', { type: cancelled ? 'touchCancel' : 'touchEnd', touchPoints: [] });
+    await expect(pedal).not.toHaveClass(/pressed/);
+  }
+  const portraitHud = (await hud.boundingBox())!;
+  const portraitGas = (await gas.boundingBox())!;
+  expect(portraitHud.y + portraitHud.height).toBeLessThan(portraitGas.y);
+  await press(gas);
+  await expect(speed).not.toHaveText('0');
+  await release(gas, true);
+
+  await page.setViewportSize({ width: 844, height: 390 });
+  const landscapeHud = (await hud.boundingBox())!;
+  expect((await brake.boundingBox())!.width).toBeGreaterThanOrEqual(80);
+  expect((await brake.boundingBox())!.x + (await brake.boundingBox())!.width).toBeLessThan(landscapeHud.x);
+  expect((await gas.boundingBox())!.x).toBeGreaterThan(landscapeHud.x + landscapeHud.width);
+  await press(brake);
+  await expect(speed).toHaveText('0');
+  await release(brake);
+  await page.locator('#camera').tap();
+  await expect(page.locator('#camera')).toHaveText('Первое лицо');
+  await page.getByRole('button', { name: '← Назад' }).tap();
+  await expect(page.locator('#menu')).toBeVisible();
+});

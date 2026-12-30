@@ -1,0 +1,382 @@
+import { centerBoard, fitsBoard } from './board';
+import { isDriveable } from './dynamics';
+import { compileLayout, type Network } from './network';
+import { CORNER_CUT, splitStockTurn, stockPiece, straightUnits, turnKinds } from './stock';
+import { kinds, MAX_PIECES, MIN_PIECES, palette, type Kind, type Layout, type Piece } from './track';
+
+export type Generated = { layout: Layout; network: Network };
+type Point = [number, number];
+type Slot = { size: number } | { piece: Piece };
+type Crossing = { edge: number; offset: number; elevated: boolean };
+
+const SIDE = 400;
+const CUTS = CORNER_CUT * 2;
+const grades: Partial<Record<Kind, number>> = {
+  bridge: 2, tunnel: 2, boost: 3, wave: 3, chicane: 4, vertical: 4, jump: 5,
+  spiral: 5, loop: 6, asyncLoop: 7, doubleLoop: 8, barrel: 8,
+};
+
+function makeRandom(seed: number) {
+  let value = seed >>> 0;
+  return () => {
+    value = (Math.imul(value, 1664525) + 1013904223) >>> 0;
+    return value / 4294967296;
+  };
+}
+
+function footprint(count: number, level: number, quantum: number, entrance: number, attempt: number, random: () => number) {
+  const edge = (size: number) => CUTS + Math.max(0, Math.min(
+    Math.floor((SIDE - CUTS) / quantum), Math.round((size - CUTS) / quantum),
+  )) * quantum;
+  if (count <= 18 || attempt % 6 === 5) {
+    const a = edge(CUTS + entrance + (entrance ? 0 : quantum * (attempt % 3 + 1)));
+    const b = edge(CUTS + (attempt % 8 + 1) * quantum);
+    return { points: [[0, 0], [0, a], [b, a], [b, 0]] as Point[], crossing: -1 };
+  }
+  if (count >= 75 && count < 500 && level >= 5 && attempt % 6 === 0 && quantum === 1 && entrance < 140) {
+    const w = 184 + Math.floor(random() * 12);
+    const h = 173 + Math.floor(random() * 13);
+    const knee = 56 + Math.floor(random() * 13);
+    const points: Point[] = [[w, 0], [w, h], [119, h], [119, knee], [74, knee], [74, h], [0, h],
+      [0, -h], [-77, -h], [-77, -knee], [-124, -knee], [-124, -h], [-w, -h], [-w, 0]];
+    return { points, crossing: points.length - 1 };
+  }
+  if (count < 360 && level >= 3 && attempt % 4 === 0 && quantum === 1 && entrance < 140) {
+    const w = Math.min(196, 68 + Math.floor(count / 2));
+    const h = Math.min(190, Math.max(94, 56 + entrance));
+    return { points: [[w, 0], [w, h], [0, h], [0, -h], [-w, -h], [-w, 0]] as Point[], crossing: 5 };
+  }
+  const rowCapacity = 12;
+  const rows = Math.min(rowCapacity, 2 * Math.max(1, Math.ceil((count * (level > 5 ? 2.9 : 3.7)) / (680 - level * 15))) + 2 * Math.floor(attempt / 7));
+  const width = edge(Math.min(SIDE, Math.max(90 + entrance, 92 + count / rows * (5.5 + attempt * .22))));
+  const left = Math.max(1, 1 + Math.round((CUTS / 2) / quantum)) * quantum;
+  const span = Math.max(CUTS + quantum, edge((SIDE - quantum) / Math.max(1, rows - 1)));
+  const points: Point[] = [[0, 0], [width, 0]];
+  let x = width;
+  for (let i = 1; i < rows; i++) {
+    const y = i * span;
+    points.push([x, y]);
+    const setback = quantum * Math.floor(random() * Math.min(8, Math.max(1, (width - left - CUTS) / (4 * quantum))));
+    x = i === rows - 1 ? 0 : i % 2 ? left + setback : width - setback;
+    points.push([x, y]);
+  }
+  if ((rows - 1) * span > SIDE) return null;
+  return { points, crossing: -1 };
+}
+
+function wovenFootprint(count: number, level: number, random: () => number, addHairpin: boolean) {
+  const rows = Math.min(12, 6 + 2 * Math.floor(count / 120) + (level >= 8 && count >= 130 ? 2 : 0) + (count >= 200 ? 2 : 0));
+  const center = 184 + Math.floor(random() * 32);
+  const bands = rows - 1;
+  const spans = Math.floor((396 - bands * 4) / 8);
+  const heights = [0];
+  for (let i = 1; i < rows; i++) heights.push(i * 4 + 8 * Math.round(i * spans / bands));
+  const height = heights.at(-1)!;
+  const widths = Array.from({ length: rows - 1 }, (_, i) => {
+    const outer = i % 2 ? 8 + Math.floor(random() * 38) : 350 + Math.floor(random() * 49);
+    const sign = i % 2 ? -1 : 1;
+    return center + sign * (3 + 8 * Math.round((Math.abs(outer - center) - 3) / 8));
+  });
+  if (addHairpin) heights[2] = heights[1] + CUTS;
+  const points: Point[] = [[center, 0], [widths[0], 0]];
+  const crossings: Crossing[] = [];
+  for (let row = 1; row < rows; row++) {
+    const y = heights[row];
+    const from = widths[row - 1];
+    const to = row === rows - 1 ? center : widths[row];
+    points.push([from, y], [to, y]);
+    if (row < rows - 1) crossings.push({ edge: points.length - 2, offset: Math.abs(from - center), elevated: true });
+  }
+  for (let row = rows - 2; row >= 1; row--) {
+    crossings.push({ edge: points.length - 1, offset: height - heights[row], elevated: false });
+  }
+  return { points, crossing: -1, crossings };
+}
+
+function gcd(a: number, b: number): number { return b ? gcd(b, a % b) : a; }
+
+function rectangle(count: number, entrance: number, parts: Kind[], hairpins: boolean) {
+  const budget = count - (hairpins ? 2 : 4);
+  if (budget < 0 || budget > (SIDE - CUTS) * 4) return null;
+  const max = SIDE - CUTS;
+  const reachable: number[][] = [[0]];
+  const sizes = [...new Set(parts.map(kind => straightUnits[kind]!))];
+  for (let span = 1; span <= max; span++) {
+    const options = new Uint8Array(Math.min(span, budget) + 1);
+    for (const size of sizes) if (size <= span) {
+      for (const previous of reachable[span - size]) if (previous < budget) options[previous + 1] = 1;
+    }
+    reachable.push(Array.from(options.keys()).filter(n => options[n]));
+  }
+  // Opposite edges have the same socket span, even when filled with different mixes.
+  const side = new Map<number, number>();
+  if (hairpins) side.set(0, 0);
+  else for (let span = 1; span <= max; span++) {
+    for (const a of reachable[span]) for (const b of reachable[span]) {
+      if (a + b <= budget && !side.has(a + b)) side.set(a + b, span);
+    }
+  }
+  for (let span = Math.max(entrance, 1); span <= max; span++) {
+    for (const a of reachable[span - entrance]) for (const b of reachable[span]) {
+      const width = side.get(budget - a - b);
+      if (width !== undefined) return { points: [[0, 0], [0, span + CUTS],
+        [width + CUTS, span + CUTS], [width + CUTS, 0]] as Point[], crossing: -1 };
+    }
+  }
+  return null;
+}
+
+function connect(points: Point[], bridge: number, entry: Piece[], turn: () => Kind, allowHairpin: boolean,
+  features: ReadonlyMap<number, Kind>, underpass: Piece[], crossings: Crossing[]): Slot[] | null {
+  const slots: Slot[] = [];
+  for (const [i, a] of points.entries()) {
+    const b = points[(i + 1) % points.length], c = points[(i + 2) % points.length];
+    const x = b[0] - a[0], z = b[1] - a[1];
+    const direction = Math.sign(z * (c[0] - b[0]) - x * (c[1] - b[1]));
+    if (!direction) return null;
+    const edgeLength = Math.abs(x) + Math.abs(z);
+    let size = edgeLength - CUTS;
+    if (i === 0) {
+      for (const piece of entry) {
+        slots.push({ piece });
+        size -= straightUnits[piece.kind]!;
+      }
+    }
+    const feature = features.get(i);
+    if (feature && size >= straightUnits[feature]!) {
+      slots.push({ piece: stockPiece(feature) });
+      size -= straightUnits[feature]!;
+    }
+    if (bridge >= 0 && i === (bridge === 13 ? 6 : 2)) {
+      const reserved = underpass.reduce((sum, piece) => sum + straightUnits[piece.kind]!, 0);
+      const approach = (size - reserved) / 2;
+      if (!reserved || !Number.isInteger(approach) || approach < 0) return null;
+      slots.push({ size: approach }, ...underpass.map(piece => ({ piece })));
+      size = approach;
+    }
+    if (i === bridge) {
+      const bridgeSize = straightUnits.bridge!;
+      const approach = (size - bridgeSize) / 2;
+      if (!Number.isInteger(approach) || approach < 0) return null;
+      slots.push({ size: approach }, { piece: stockPiece('bridge') });
+      size = approach;
+    }
+    const reserved = crossings.filter(crossing => crossing.edge === i);
+    let consumed = edgeLength - CORNER_CUT - size;
+    for (const crossing of reserved) {
+      const pieces = crossing.elevated ? [stockPiece('bridge')] : underpass;
+      const span = pieces.reduce((sum, piece) => sum + straightUnits[piece.kind]!, 0);
+      const space = crossing.offset - span / 2 - consumed;
+      const approach = crossing.elevated ? space : 8 * Math.round(space / 8);
+      if (!span || approach < 0 || !Number.isInteger(approach)) return null;
+      slots.push({ size: approach }, ...pieces.map(piece => ({ piece })));
+      consumed += approach + span;
+      size -= approach + span;
+    }
+    if (size < 0) return null;
+    slots.push({ size }, { piece: stockPiece(turn(), direction) });
+  }
+  if (allowHairpin) {
+    for (let i = slots.length - 2; i >= 1; i--) {
+      const before = slots[i - 1], span = slots[i], after = slots[i + 1];
+      if ('piece' in before && 'size' in span && span.size === 0 && 'piece' in after
+        && Math.abs(before.piece.angle) === 90 && before.piece.angle === after.piece.angle
+        && before.piece.kind !== 'spiral' && after.piece.kind !== 'spiral') {
+        slots.splice(i - 1, 3, { piece: stockPiece('hairpin', Math.sign(before.piece.angle)) });
+      }
+    }
+  }
+  return slots;
+}
+
+function fill(slots: Slot[], count: number, parts: Kind[], level: number, random: () => number) {
+  const segments = slots.filter((slot): slot is { size: number } => 'size' in slot);
+  let remaining = count - (slots.length - segments.length);
+  if (remaining < 0) return null;
+
+  const sizes = [...new Set(parts.map(kind => straightUnits[kind]!))];
+  const max = Math.max(0, ...segments.map(slot => slot.size));
+  const options: number[][] = [[0]];
+  const marks: Uint8Array[] = [Uint8Array.of(1)];
+  for (let size = 1; size <= max; size++) {
+    const set = new Uint8Array(size + 1);
+    for (const unit of sizes) if (unit <= size) {
+      for (const n of options[size - unit]) set[n + 1] = 1;
+    }
+    marks.push(set);
+    options.push(Array.from(set.keys()).filter(n => set[n]));
+  }
+  const suffix: Uint8Array[] = Array(segments.length + 1);
+  suffix[segments.length] = new Uint8Array(remaining + 1);
+  suffix[segments.length][0] = 1;
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const row = new Uint8Array(remaining + 1);
+    for (const n of options[segments[i].size]) {
+      for (let rest = 0; rest + n <= remaining; rest++) if (suffix[i + 1][rest]) row[n + rest] = 1;
+    }
+    suffix[i] = row;
+  }
+  if (!suffix[0][remaining]) return null;
+
+  const unitPool = sizes.map(size => ({ size, kinds: parts.filter(k => straightUnits[k] === size) }));
+  const result: Piece[] = [];
+  const use = new Map<Kind, number>();
+  let segment = 0;
+  for (const slot of slots) {
+    if ('piece' in slot) { result.push(slot.piece); continue; }
+    let size = slot.size;
+    const valid = options[size].filter(n => suffix[segment + 1][remaining - n]);
+    const totalSize = segments.slice(segment).reduce((sum, item) => sum + item.size, 0);
+    const share = totalSize ? remaining * size / totalSize : 0;
+    let needed = valid.reduce((a, b) => Math.abs(a - share) <= Math.abs(b - share) ? a : b);
+    remaining -= needed;
+    segment++;
+    while (needed) {
+      const available = unitPool.filter(item => marks[size - item.size]?.[needed - 1]);
+      const { size: unit, kinds: alternatives } = available[Math.floor(random() * available.length)];
+      const basic = alternatives.find(k => !grades[k]);
+      const special = alternatives.filter(k => grades[k] && (use.get(k) ?? 0) < (1 + Math.floor(count / 160)));
+      const chosen = special.length && (!basic || random() < level / 14)
+        ? special[Math.floor(random() * special.length)] : basic ?? alternatives[0];
+      result.push(stockPiece(chosen, random() < .5 ? 1 : -1));
+      use.set(chosen, (use.get(chosen) ?? 0) + 1);
+      size -= unit;
+      needed--;
+    }
+  }
+  return result;
+}
+
+function decorate(plan: Slot[], choices: Kind[], level: number, random: () => number) {
+  const features: Kind[] = ['chicane', 'bridge', 'spiral', 'asyncLoop'];
+  const feasible = features.filter(kind => choices.includes(kind));
+  if (!feasible.length) return plan;
+  let index = Math.floor(random() * feasible.length), used = 0;
+  return plan.flatMap(slot => {
+    if (!('size' in slot) || slot.size < 54 || used >= 5 + level * 2) return [slot];
+    for (let n = 0; n < feasible.length; n++) {
+      const kind = feasible[index++ % feasible.length];
+      const span = straightUnits[kind]!;
+      if (slot.size >= span + 6) {
+        used++;
+        const approach = Math.floor((slot.size - span) / 2);
+        return [{ size: approach }, { piece: stockPiece(kind, used % 2 ? 1 : -1) }, { size: slot.size - approach - span }];
+      }
+    }
+    return [slot];
+  });
+}
+
+function reserve(plan: Slot[], required: ReadonlySet<Kind>, attempt: number) {
+  const slots = plan.slice();
+  for (const kind of turnKinds) {
+    if (!required.has(kind) || slots.some(slot => 'piece' in slot && slot.piece.kind === kind)) continue;
+    const replacements = slots.map((slot, i) => ({ slot, i })).filter(({ slot }) => 'piece' in slot
+      && (slot.piece.kind === 'turn' || slot.piece.kind === 'bank')
+      && (!required.has(slot.piece.kind) || slots.filter(other => 'piece' in other && other.piece.kind === slot.piece.kind).length > 1));
+    if (!replacements.length) return null;
+    const { i, slot } = replacements[attempt % replacements.length];
+    if ('piece' in slot) slots[i] = { piece: stockPiece(kind, Math.sign(slot.piece.angle)) };
+  }
+  const missing = [...required].filter(kind => !slots.some(slot => 'piece' in slot && slot.piece.kind === kind))
+    .sort((a, b) => (straightUnits[b] ?? 0) - (straightUnits[a] ?? 0));
+  for (const [n, kind] of missing.entries()) {
+    const span = straightUnits[kind];
+    if (!span || kind === 'start' || kind === 'shuffle') return null;
+    const gaps = slots.map((slot, i) => ('size' in slot ? { i, size: slot.size } : { i, size: -1 }))
+      .filter(gap => gap.size >= span).sort((a, b) => a.size - b.size);
+    if (!gaps.length) return null;
+    const gap = gaps[(attempt + n) % Math.min(6, gaps.length)];
+    const start = Math.floor((gap.size - span) / 2);
+    slots.splice(gap.i, 1, { size: start }, { piece: stockPiece(kind, n % 2 ? -1 : 1) }, { size: gap.size - start - span });
+  }
+  return slots;
+}
+
+export function* planTracks(count: number, level: number, lanes: number, magnet: number, seed = Date.now(),
+  selection: readonly Kind[] = []): Generator<number, Generated> {
+  if (!Number.isInteger(count) || count < MIN_PIECES || count > MAX_PIECES || !Number.isInteger(level) || level < 1 || level > 10
+    || !Number.isInteger(lanes) || lanes < 1 || lanes > 4) throw new RangeError('Параметры генерации вне диапазона.');
+  const required = new Set(selection);
+  if (required.has('shuffle') && lanes === 1) throw new Error('Для детали «Перемешивание» нужны две дорожки или больше.');
+  if (required.size > count) throw new Error('Увеличьте число элементов, чтобы поместились все выбранные детали.');
+  const potential = palette.filter(kind => straightUnits[kind] && kind !== 'start' && kind !== 'shuffle'
+    && ((grades[kind] ?? 1) <= level || required.has(kind)));
+  // Reject unsafe modules individually, then check the same physics over the assembled lanes.
+  const safe = potential.filter(kind => {
+    const piece = stockPiece(kind);
+    const net = compileLayout({ name: kinds[kind], pieces: [piece], lanes }, true);
+    return !net.problems.size && net.courses.every(rail => isDriveable(rail.points, magnet, true));
+  });
+  const unsafe = potential.filter(kind => required.has(kind) && !safe.includes(kind));
+  if (unsafe.length) throw new Error('При текущем сцеплении или ширине не подходят детали: ' + unsafe.map(kind => kinds[kind]).join(', ') + '.');
+  const choices = safe.filter(kind => (grades[kind] ?? 1) <= level);
+  const quantum = safe.map(k => straightUnits[k]!).reduce(gcd);
+  let reason = '';
+  for (let attempt = 0; attempt < 30; attempt++) {
+    yield attempt + 1;
+    const random = makeRandom(seed + attempt * 4099);
+    const entry: Piece[] = [];
+    if (required.has('start') || (count >= 12 ? attempt % 7 < 5 : lanes === 1 && attempt % 3 === 0)) entry.push(stockPiece('start'));
+    if (lanes > 1) entry.push(stockPiece('shuffle'));
+    const entrance = entry.reduce((sum, piece) => sum + straightUnits[piece.kind]!, 0);
+    const useRectangle = attempt >= 12 && attempt % 3 !== 2;
+    const woven = (count >= 70 || required.has('hairpin') && count >= 32) && (level >= 3 || required.has('bridge'))
+      && choices.includes('bridge') && attempt % 7 < 5 && !useRectangle
+      ? wovenFootprint(count, level, random, required.has('hairpin')) : undefined;
+    let shape = woven ?? (useRectangle ? rectangle(count - entry.length, entrance, choices, required.has('hairpin') && !required.has('turn') && !required.has('bank'))
+      : footprint(count, level, quantum, entrance, attempt, random));
+    if (!woven && !useRectangle && required.has('hairpin') && attempt % 8 === 7) {
+      const side = CUTS + quantum * Math.min(Math.floor((SIDE - CUTS) / quantum), Math.ceil((entrance + count * (2 + attempt % 5)) / quantum));
+      shape = { points: [[0, 0], [0, side], [CUTS, side], [CUTS, 0]], crossing: -1 };
+    }
+    if (!shape || shape.crossing >= 0 && !choices.includes('bridge')) continue;
+    const features = new Map<number, Kind>();
+    if (shape.crossing === 13) {
+      if (safe.includes('spiral')) features.set(0, 'spiral');
+      const loop = (['doubleLoop', 'asyncLoop', 'loop'] as const).find(kind => safe.includes(kind) && grades[kind]! <= level);
+      if (loop) features.set(2, loop);
+    }
+    const plan = connect(shape.points, shape.crossing, entry, () =>
+      level >= 3 && random() < (level - 2) / 12 ? turnKinds[1] : turnKinds[0],
+    required.has('hairpin') || level >= 6, features, safe.includes('straight') ? (woven ? [stockPiece('straight'), stockPiece('straight')] : [stockPiece('straight')])
+      : safe.includes('long') ? [stockPiece('long')]
+      : safe.includes('short') ? Array.from({ length: 8 }, () => stockPiece('short')) : [], woven?.crossings ?? []);
+    const mandatory = plan && reserve(plan, required, attempt);
+    if (!mandatory) continue;
+    const decorated = woven && attempt < 10 ? decorate(mandatory, choices, level, random) : mandatory;
+    let pieces = fill(decorated, count, choices, level, random)
+      ?? (decorated === mandatory ? null : fill(mandatory, count, choices, level, random));
+    if (!pieces && count <= 40) {
+      const base = fill(mandatory, count - 1, choices, level, random);
+      if (base) {
+        for (const [i, piece] of base.entries()) {
+          const pair = splitStockTurn(piece);
+          if (!pair) continue;
+          pieces = [...base.slice(0, i), ...pair, ...base.slice(i + 1)];
+          break;
+        }
+      }
+    }
+    if (pieces && [...required].some(kind => !pieces.some(piece => piece.kind === kind))) continue;
+    if (!pieces) continue;
+    const layout: Layout = { name: 'Трасса ' + count + ' × ' + level, pieces, lanes };
+    const network = compileLayout(layout);
+    if (!network.closed) { reason = network.issue; continue; }
+    layout.board = centerBoard(network);
+    if (!fitsBoard(network, layout.board)) { reason = 'Маршрут вышел за границы площадки.'; continue; }
+    if (!network.courses.every(rail => isDriveable(rail.points, magnet, true))) {
+      reason = 'Для одной из дорожек нет безопасного темпа.'; continue;
+    }
+    return { layout, network };
+  }
+  throw new Error('Не удалось собрать ' + count + ' деталей с заданными условиями на площадке. ' + (reason || 'Попробуйте увеличить число деталей или снять часть отметок.'));
+}
+
+export function buildTrack(count: number, difficulty: number, lanes: number, magnet: number, seed = Date.now(),
+  selection: readonly Kind[] = []): Generated {
+  const candidates = planTracks(count, difficulty, lanes, magnet, seed, selection);
+  let result = candidates.next();
+  while (!result.done) result = candidates.next();
+  return result.value;
+}

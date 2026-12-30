@@ -1,0 +1,28 @@
+import type { Network } from './network';
+
+export const BOARD_SIZE = 840;
+export type BoardCenter = [number, number];
+
+function bounds(network: Network) {
+  let minX = Infinity, minZ = Infinity, maxX = -Infinity, maxZ = -Infinity;
+  for (const rail of network.courses) for (const { position } of rail.points) {
+    minX = Math.min(minX, position.x);
+    minZ = Math.min(minZ, position.z);
+    maxX = Math.max(maxX, position.x);
+    maxZ = Math.max(maxZ, position.z);
+  }
+  return { minX, minZ, maxX, maxZ };
+}
+
+export function centerBoard(network: Network): BoardCenter {
+  if (!network.base.points.length) return [0, 0];
+  const { minX, minZ, maxX, maxZ } = bounds(network);
+  return [(minX + maxX) / 2, (minZ + maxZ) / 2];
+}
+
+export function fitsBoard(network: Network, center: BoardCenter) {
+  const { minX, minZ, maxX, maxZ } = bounds(network);
+  const limit = BOARD_SIZE / 2 - 1;
+  return minX >= center[0] - limit && maxX <= center[0] + limit
+    && minZ >= center[1] - limit && maxZ <= center[1] + limit;
+}

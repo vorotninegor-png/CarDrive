@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>CarDrive</title>
+  <link rel="icon" href="data:,">
+</head>
+<body>
+  <main id="scene"></main>
+  <header id="top"><div><button id="back" type="button" hidden>← Назад</button><button id="home" type="button" aria-label="Главное меню">Car<span>Drive</span></button></div><div><span id="course-tag"></span><button id="camera">Свободная камера</button></div></header>
+  <section id="menu" class="panel" aria-label="Главное меню">
+    <div class="eyebrow">Гонки по направляющим</div>
+    <h1>Car<span>Drive</span></h1>
+    <nav>
+      <button class="primary" data-open="race">Играть <span>↗</span></button>
+      <button data-open="generate">Генерация трассы</button>
+      <button data-open="editor">Конструктор трассы</button>
+      <button data-open="library">Сохранённые трассы</button>
+      <button data-open="settings">Настройки</button>
+    </nav>
+    <p id="menu-info" class="status" aria-live="polite"></p>
+  </section>
+
+  <section id="generate" class="panel secondary" aria-labelledby="generate-title" hidden>
+    <h2 id="generate-title">Генерация трассы</h2>
+    <form id="generator">
+      <label>Число элементов <input id="piece-count" type="number" min="8" max="2500" value="100" required></label>
+      <label>Дорожки <select id="generator-lanes"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+      <label>Сложность <output id="difficulty-value">4</output><input id="difficulty" type="range" min="1" max="10" value="4"></label>
+      <fieldset class="generation-parts">
+        <legend>Детали трассы</legend>
+        <div class="part-actions"><button id="all-parts" type="button">Выбрать все</button>
+        <button id="no-parts" type="button">Снять все</button></div>
+        <p class="parts-hint">Отмеченные детали обязательны. Без отметок игра сама подберёт набор.</p>
+        <div id="generator-parts"></div>
+      </fieldset>
+      <button id="run-generation" class="primary" type="submit">Сгенерировать</button>
+      <progress id="generation-busy" aria-label="Построение трассы" hidden></progress>
+    </form>
+    <div class="actions"><button data-open="race">Играть</button><button data-open="editor">Редактировать</button><button data-save>Сохранить</button></div>
+    <p id="generate-info" class="status" aria-live="polite"></p>
+  </section>
+
+  <section id="editor" class="panel editor" aria-labelledby="editor-title" hidden>
+    <h2 id="editor-title">Конструктор</h2>
+    <label>Название <input id="track-name" maxlength="80"></label>
+    <label>Дорожки <select id="editor-lanes"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
+    <div id="palette" class="grid"></div>
+    <label>Элементы трассы <select id="pieces" size="5"></select></label>
+    <label>Длина элемента <input id="piece-length" type="number" min="3" max="120" step="0.1"></label>
+    <label>Угол поворота <input id="piece-angle" type="number" min="-180" max="180" step="5"></label>
+    <div class="geometry-fields">
+      <label>Радиус <input id="piece-radius" type="number" min="2" max="500" step="0.1"></label>
+      <label>Высота <input id="piece-rise" type="number" min="-80" max="80" step="0.1"></label>
+      <label>Наклон <input id="piece-bank" type="number" min="0" max="75" step="1"></label>
+    </div>
+    <div class="actions edit-actions">
+      <button id="mirror" title="Поменять направление поворота">Влево / вправо</button>
+      <button id="rotate" title="Повернуть элемент на 90° вокруг входной направляющей">Повернуть 90°</button>
+      <button id="move-up" title="Переставить на одну позицию раньше">Раньше ↑</button>
+      <button id="move-down" title="Переставить на одну позицию позже">Позже ↓</button>
+      <button id="delete">Удалить</button>
+      <button id="undo">Отменить</button><button id="redo">Повторить</button>
+    </div>
+    <div class="actions"><button id="close-track">Замкнуть</button><button id="fit">Общий обзор</button><button id="blank">Новая трасса</button></div>
+    <div class="actions"><button class="primary" data-open="race">Играть</button><button data-save>Сохранить</button></div>
+    <p id="editor-info" class="status" aria-live="polite"></p>
+  </section>
+
+  <section id="library" class="panel secondary" aria-labelledby="library-title" hidden>
+    <h2 id="library-title">Сохранённые трассы</h2>
+    <div class="actions"><button id="import-track">Импорт JSON</button><button id="export-track">Экспорт текущей</button></div>
+    <input id="file" type="file" accept=".json,application/json" hidden>
+    <h3>Мои трассы</h3><div id="saved-list" class="entries"></div>
+    <h3>Автоматическая история</h3><div id="history-list" class="entries"></div>
+    <p id="library-info" class="status" aria-live="polite"></p>
+  </section>
+
+  <section id="settings" class="panel secondary" aria-labelledby="settings-title" hidden>
+    <h2 id="settings-title">Настройки</h2>
+    <label>Качество графики <select id="quality"><option value="high">Высокое</option><option value="fast">Производительность</option></select></label>
+    <label>Сила магнита <output id="magnet-value">50%</output><input id="magnet" type="range" min="0" max="100" value="50"></label>
+    <label class="toggle"><input id="auto-right" type="checkbox" checked> Автоматически вернуть машину после аварии</label>
+    <label>Соперники в следующем заезде <select id="rival-count"><option>0</option><option>1</option><option>2</option><option>3</option></select></label>
+    <p>W или ↑ — газ. S, ↓ или пробел — тормоз. C — камера. R — поставить машину на колёса после вылета. Esc — меню.</p>
+    <p>Свободная камера — перетаскивание для вращения, колесо для масштаба, правая кнопка для перемещения.</p>
+  </section>
+
+  <section id="race" aria-label="Показатели гонки" hidden>
+    <div class="timing"><div>Круг <strong id="laps">1</strong></div><div>Время <strong id="lap-time">0:00.000</strong></div><div>Рекорд <strong id="best">—</strong></div><div>Дорожка <strong id="lane">A</strong></div><div>Магнит <strong id="race-magnet">50%</strong></div><div id="placing" hidden>Позиция <strong id="position">1</strong></div><div>Заезд <strong id="race-time">0:00.000</strong></div></div>
+    <div id="race-banner" role="status"></div>
+    <div class="drive-hud">
+      <div class="speed"><strong id="speed">0</strong><span>км/ч</span></div>
+      <div class="meter"><div><span>Риск вылета</span><strong id="danger">Безопасно</strong></div><progress id="risk" max="1" value="0"></progress>
+      <div><span>Риск впереди</span><strong id="ahead">Безопасно</strong></div><progress id="ahead-risk" max="1" value="0"></progress>
+      <div class="force-heading"><span>Баланс сил</span><strong id="force-axis">—</strong></div>
+      <div><span>Удерживает</span><strong id="hold-value">—</strong></div><progress id="hold-force" aria-label="Удерживающая сила" max="1" value="0"></progress>
+      <div><span>Выталкивает</span><strong id="push-value">—</strong></div><progress id="push-force" aria-label="Выталкивающая сила" max="1" value="0"></progress>
+      <div><span>Прогресс круга</span><strong id="percent">0%</strong></div><progress id="progress" max="1" value="0"></progress></div>
+      <button id="recover" hidden>Вернуть машину</button>
+      <button id="restart">Перезапуск</button>
+    </div>
+    <div class="pedals" role="group" aria-label="Педали"><button type="button" id="brake">Тормоз</button><button type="button" class="primary" id="gas">Газ</button></div>
+  </section>
+  <dialog id="save-dialog"><form id="save-form"><h2>Сохранить трассу</h2><label>Название <input id="save-name" maxlength="80" required></label><div class="actions"><button class="primary">Сохранить</button><button id="cancel-save" type="button">Отмена</button></div></form></dialog>
+  <p id="error" class="panel" role="alert" hidden></p>
+  <script>
+    if (location.protocol === 'file:') location.replace('./CarDrive.html');
+  </script>
+  <script type="module">
+    if (location.protocol !== 'file:') import('/src/main.ts');
+  </script>
+</body>
+</html>
