@@ -510,17 +510,36 @@ function start() {
     icon.width = 50;
     icon.height = 30;
     const ink = icon.getContext('2d')!;
-    const plans = compileLayout({ name: title, pieces: [stockPiece(kind)], lanes: kind === 'shuffle' ? 2 : 1 }, false).courses;
+    const laneCount = ['shuffle', 'wovenLoop', 'mergeTaper', 'swapJump', 'asyncLoop'].includes(kind) ? 3 : 1;
+    const plans = compileLayout({ name: title, pieces: [stockPiece(kind)], lanes: laneCount }, false).courses;
     const sketch = plans[plans.length - 1].points.map(p => [
       p.position.z + p.position.x * .48, p.position.x * .37 - p.position.y,
     ]);
-    const extent = Math.max(1, ...sketch.map(([x, y]) => Math.hypot(x, y)));
+    const xs = sketch.map(([x]) => x), ys = sketch.map(([, y]) => y);
+    const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
+    const scale = Math.min(38 / Math.max(1, maxX - minX), 22 / Math.max(1, maxY - minY));
+    const plot = ([x, y]: number[]) => [25 + (x - (minX + maxX) / 2) * scale, 15 + (y - (minY + maxY) / 2) * scale];
     ink.strokeStyle = '#' + (elementColors[kind] ?? 0x5cd9d0).toString(16).padStart(6, '0');
     ink.lineWidth = 3;
     ink.lineCap = 'round';
     ink.beginPath();
-    for (const [x, y] of sketch) ink.lineTo(7 + x / extent * 35, 18 + y / extent * 24);
+    for (const point of sketch) {
+      const [x, y] = plot(point);
+      ink.lineTo(x, y);
+    }
     ink.stroke();
+    const start = plot(sketch[0]), end = plot(sketch.at(-1)!);
+    const before = plot(sketch[Math.max(0, sketch.length - 5)]);
+    ink.fillStyle = '#d7fb8a';
+    ink.beginPath(); ink.arc(start[0], start[1], 2, 0, Math.PI * 2); ink.fill();
+    ink.save();
+    ink.translate(...end as [number, number]);
+    ink.rotate(Math.atan2(end[1] - before[1], end[0] - before[0]));
+    ink.fillStyle = '#fff';
+    ink.beginPath(); ink.moveTo(3, 0); ink.lineTo(-3, -2.5); ink.lineTo(-3, 2.5); ink.fill();
+    ink.restore();
+    add.title = title + ' · ' + (kind === 'shuffle' ? '2–4' : '1–4') + ' дорожки · точка — вход, стрелка — выход';
+    add.setAttribute('aria-label', title);
     add.append(icon, document.createTextNode(title));
     add.dataset.piece = kind;
     const insertion = () => {

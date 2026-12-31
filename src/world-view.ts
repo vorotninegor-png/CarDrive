@@ -14,7 +14,7 @@ const ground: Record<Theme, number> = {
 const shapes = {
   block: new BoxGeometry(), cone: new ConeGeometry(.5, 1, 7), stone: new IcosahedronGeometry(.6, 0),
   pillar: new CylinderGeometry(.5, .5, 1, 10),
-  lettering: new PlaneGeometry(1, 1),
+  lettering: new PlaneGeometry(1, 1), cloud: new IcosahedronGeometry(.6, 2),
   shadow: new CircleGeometry(.5, 12).rotateX(-Math.PI / 2),
 };
 type Primitive = [keyof typeof shapes, number, number, number, number, number, number, number];
@@ -42,6 +42,10 @@ function model(kind: DecorKind, theme: Theme): Primitive[] {
       ...[0, 1, 2].flatMap(row => Array.from({ length: 10 }, (_, n) =>
         ['pillar', [0xf08664, 0xf0cd73, 0x86b9c9][(row + n) % 3], (n - 4.5) * 1.4, 1.15 + row * .38, -row * .78, .35, .63, .35] as Primitive)),
       ['block', dark, 0, 3.5, -1.2, 16, .22, 3.5]];
+    case 'pit': return [['block', 0x2e3237, 0, .035, 0, 6.7, .07, 22],
+      ['block', 0xf6f0d7, 2.7, .078, 0, .13, .011, 20],
+      ...[-8, -4, 0, 4, 8].map(z => ['block', 0xf6f0d7, -1.15, .078, z, 2.5, .011, .14] as Primitive),
+      ['block', 0xd3a044, -.2, .078, -9.1, 4.6, .011, .6]];
     case 'garage': return [
       ['block', 0x7d8184, 0, 2.4, 0, 16, 4.8, 8], ['block', 0xe7d5a5, 0, 4.5, 4.1, 16, .55, .4],
       ...[-5, 0, 5].map(x => ['block', 0x353943, x, 1.65, 4.05, 3.8, 3.3, .15] as Primitive)];
@@ -126,16 +130,16 @@ export function worldView() {
     }
     if (world && generated.theme !== 'empty' && world.quality === 'high') {
       const weather = randomWorld(world.seed + ':clouds');
-      clouds = new InstancedMesh(shapes.stone, cloudMaterial, 18);
+      clouds = new InstancedMesh(shapes.cloud, cloudMaterial, 30);
       const board = layout.board ?? [0, 0];
       for (let cloud = 0; cloud < 6; cloud++) {
         const x = board[0] + (weather() - .5) * 780, z = board[1] + (weather() - .5) * 780;
         const altitude = floor + 95 + weather() * 65;
-        for (let puff = 0; puff < 3; puff++) {
-          matrix.position.set(x + (puff - 1) * 19, altitude + weather() * 3, z);
+        for (let puff = 0; puff < 5; puff++) {
+          matrix.position.set(x + (puff - 2) * 13, altitude + weather() * 6, z + (weather() - .5) * 20);
           matrix.rotation.set(0, weather() * 2, 0);
           matrix.scale.set(35 + weather() * 20, 7 + weather() * 3, 26 + weather() * 12);
-          matrix.updateMatrix(); clouds.setMatrixAt(cloud * 3 + puff, matrix.matrix);
+          matrix.updateMatrix(); clouds.setMatrixAt(cloud * 5 + puff, matrix.matrix);
         }
       }
       clouds.computeBoundingSphere();

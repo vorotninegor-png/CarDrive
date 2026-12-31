@@ -18,14 +18,14 @@ export const defaults: WorldSettings = { theme: 'empty', seed: '', density: 55, 
 export const decorNames = {
   tree: 'Лиственное дерево', pine: 'Хвойное дерево', bush: 'Куст', grass: 'Трава', flower: 'Цветы',
   rock: 'Камень', ridge: 'Скала', pond: 'Водоём', building: 'Здание', factory: 'Цех',
-  garage: 'Пит-гараж', tower: 'Судейская башня', marshal: 'Маршал', flag: 'Флаг', sign: 'Указатель',
+  pit: 'Зона пит-лейна', garage: 'Пит-гараж', tower: 'Судейская башня', marshal: 'Маршал', flag: 'Флаг', sign: 'Указатель',
   cones: 'Конусы', containers: 'Контейнеры', falls: 'Водопад',
   stand: 'Трибуна', fence: 'Ограждение', lamp: 'Фонарь', banner: 'Баннер', tyres: 'Защитные шины',
 } as const;
 export type DecorKind = keyof typeof decorNames;
 export type Decoration = { kind: DecorKind; x: number; z: number; angle: number; scale: number };
 const size: Record<DecorKind, number> = { tree: 2.6, pine: 2.5, bush: 1.4, grass: .5, flower: .5, rock: 1.5,
-  garage: 9, tower: 4, marshal: 1, flag: 2, sign: 2, cones: 3, containers: 7, falls: 8,
+  pit: 12, garage: 9, tower: 4, marshal: 1, flag: 2, sign: 2, cones: 3, containers: 7, falls: 8,
   ridge: 8, pond: 13, building: 6, factory: 8, stand: 10, fence: 3, lamp: 1.3, banner: 3.2, tyres: 1 };
 const cell = 12;
 const key = (x: number, z: number) => Math.floor(x / cell) + ':' + Math.floor(z / cell);
@@ -81,6 +81,24 @@ export function worldObjects(network: Network, options: WorldSettings, board: [n
   const objects: Decoration[] = [];
   const placed = new Set<string>();
   const sample = network.base.points;
+  if (theme === 'circuit') {
+    const start = sample[0];
+    const forward = start.forward;
+    const sideX = forward.z, sideZ = -forward.x;
+    const heading = Math.atan2(forward.x, forward.z);
+    for (const side of [1, -1]) {
+      const offset = side * (network.count * 1.15 + 16);
+      const pit: Decoration = { kind: 'pit', x: start.position.x + sideX * offset + forward.x * 8,
+        z: start.position.z + sideZ * offset + forward.z * 8, angle: heading, scale: 1 };
+      const garage: Decoration = { kind: 'garage', x: pit.x + side * sideX * 8,
+        z: pit.z + side * sideZ * 8, angle: heading + side * Math.PI / 2, scale: 1 };
+      if (free(pit) && free(garage) && [pit, garage].every(item =>
+        Math.abs(item.x - board[0]) < 397 && Math.abs(item.z - board[1]) < 397)) {
+        objects.push(pit, garage);
+        break;
+      }
+    }
+  }
   const limit = Math.round(options.density * (options.quality === 'low' ? 3 : 7));
   for (let attempt = 0; attempt < limit * 5 && objects.length < limit; attempt++) {
     const kind = types[Math.floor(rng() * types.length)];
@@ -89,11 +107,14 @@ export function worldObjects(network: Network, options: WorldSettings, board: [n
     const point = sample[Math.floor(rng() * sample.length)];
     const angle = rng() * Math.PI * 2;
     const radius = 5 + rng() * (kind === 'ridge' ? 110 : 52);
-    const x = (point?.position.x ?? board[0]) + Math.cos(angle) * radius;
-    const z = (point?.position.z ?? board[1]) + Math.sin(angle) * radius;
+    const acrossBoard = !['circuit', 'city', 'industrial'].includes(theme) && rng() < .38;
+    const x = acrossBoard ? board[0] + (rng() - .5) * 792 : (point?.position.x ?? board[0]) + Math.cos(angle) * radius;
+    const z = acrossBoard ? board[1] + (rng() - .5) * 792 : (point?.position.z ?? board[1]) + Math.sin(angle) * radius;
     const scale = .65 + rng() * (kind === 'ridge' ? 1 + options.terrain / 100 : .75);
     const object = { kind, x, z, angle, scale };
     if (Math.abs(x - board[0]) > 412 || Math.abs(z - board[1]) > 412 || !free(object)) continue;
+    if (objects.some(item => (item.kind === 'pit' || item.kind === 'garage') &&
+      Math.hypot(item.x - x, item.z - z) < size[item.kind] + size[kind] * scale)) continue;
     const cluster = key(x * 12 / (size[kind] * 2.3), z * 12 / (size[kind] * 2.3)) + ':' + kind;
     if (placed.has(cluster)) continue;
     placed.add(cluster);

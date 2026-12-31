@@ -33,10 +33,10 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   await page.getByRole('button', { name: 'Генерация трассы', exact: true }).click();
   const generator = page.locator('#generate');
   const parts = generator.locator('#generator-parts input');
-  await expect(parts).toHaveCount(24);
+  await expect(parts).toHaveCount(30);
   await expect(generator.locator('#generator-parts input:checked')).toHaveCount(0);
   await generator.getByRole('button', { name: 'Выбрать все', exact: true }).click();
-  await expect(generator.locator('#generator-parts input:checked')).toHaveCount(24);
+  await expect(generator.locator('#generator-parts input:checked')).toHaveCount(30);
   await generator.getByRole('button', { name: 'Снять все', exact: true }).click();
   await expect(generator.locator('#generator-parts input:checked')).toHaveCount(0);
   await generator.getByLabel('Мост', { exact: true }).check();
@@ -130,6 +130,11 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   for (const name of ['Плоский поворот 135°', 'Наклонный поворот 180°', 'Вертикальная шпилька', 'Сужающаяся боковая спираль']) {
     await expect(editor.getByRole('button', { name, exact: true })).toBeVisible();
   }
+  for (const tile of await editor.locator('#palette button').all()) {
+    await expect(tile).toHaveAttribute('title', /дорожки.*вход.*выход/);
+    expect(await tile.locator('canvas').evaluate((canvas: HTMLCanvasElement) =>
+      canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data.some((value, index) => index % 4 === 3 && value > 0))).toBe(true);
+  }
   await expect(editor.getByRole('listbox').locator('option')).toHaveCount(1000);
   await editor.getByRole('button', { name: 'Новая трасса' }).click();
   await page.locator('#editor-lanes').selectOption('1');
@@ -137,7 +142,7 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   await editor.getByRole('button', { name: 'Вертикальная шпилька', exact: true }).click();
   await expect(page.locator('#piece-length')).toBeDisabled();
   await editor.getByRole('button', { name: 'Раньше ↑' }).click();
-  await expect(editor.getByRole('listbox').locator('option').nth(3)).toHaveText('⚠ 4. Вертикальная шпилька');
+  await expect(editor.getByRole('listbox').locator('option').nth(3)).toHaveText('4. Вертикальная шпилька');
   await editor.getByRole('button', { name: 'Повернуть 90°' }).click();
   await editor.getByRole('button', { name: 'Удалить', exact: true }).click();
   await editor.getByRole('button', { name: 'Отменить', exact: true }).click();

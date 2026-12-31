@@ -4,7 +4,7 @@ import type { Piece } from './track';
 
 // Opposite headings receive equal socket lengths. The order and types of
 // straight-span modules can vary independently without changing closure.
-export function diagonalRoute(count: number, level: number, lanes: number, random: () => number, serpentine = false): Piece[] | undefined {
+export function diagonalRoute(count: number, level: number, lanes: number, random: () => number, serpentine = false, chicanes = false): Piece[] | undefined {
   const turns = count < 20 ? (random() < .5 ? [45, 135] : [135, 45])
     : count < 36 || level <= 4 ? [45, 45, 90]
     : random() < .42 ? [135, -90, 45, 90] : [45, -45, 45, 45, 45, 45];
@@ -13,8 +13,12 @@ export function diagonalRoute(count: number, level: number, lanes: number, rando
   const snakeCount = 3 + Math.floor(random() * 4);
   const compensation = snakeCount % 2;
   const snake = serpentine ? Array.from({ length: snakeCount + compensation }, (_, i) =>
-    [stockPiece(snakeAngle === 180 ? 'bank180' : 'bank90', i % 2 ? 1 : -1), stockPiece('short')]).flat() : [];
-  const fixed = 2 * turns.length + 2 + (lanes > 1 ? 2 : 0) + odd * 7 + 2 * snake.length;
+    [stockPiece(i === snakeCount ? (snakeAngle === 180 ? 'flat180' : 'flat90')
+      : (snakeAngle === 180 ? 'bank180' : 'bank90'), i % 2 ? 1 : -1),
+    stockPiece(i === snakeCount - 1 && compensation ? 'straight' : 'short')]).flat() : [];
+  const sign = chicanes && random() < .5 ? -1 : 1;
+  const sBend = (side: number) => [stockPiece('flat45', side), stockPiece(level >= 7 ? 'bank90' : 'flat90', -side), stockPiece('flat45', side)];
+  const fixed = 2 * turns.length + 2 + (lanes > 1 ? 2 : 0) + odd * 7 + 2 * snake.length + (chicanes ? 6 : 0);
   if (count < fixed) return;
   const legs: Piece[][] = turns.map(() => []);
   const opposite: Piece[][] = turns.map(() => []);
@@ -33,7 +37,15 @@ export function diagonalRoute(count: number, level: number, lanes: number, rando
       : level >= 7 && variation > .96 ? 'chicane'
       : count < 60 && variation > .86 ? 'long' : 'straight';
     legs[leg].push(stockPiece(kind, random() < .5 ? -1 : 1));
-    opposite[leg].unshift(stockPiece(kind, random() < .5 ? -1 : 1));
+    // The two spans have the same sockets; their features need not line up.
+    const mate = stockPiece(kind, random() < .5 ? -1 : 1);
+    const slot = Math.floor(random() * (opposite[leg].length + 1));
+    opposite[leg].splice(slot, 0, mate);
+  }
+  if (chicanes) {
+    const leg = Math.min(1, legs.length - 1);
+    legs[leg].unshift(...sBend(sign));
+    opposite[leg].push(...sBend(-sign));
   }
   const bank = turns.map(() => random() < Math.min(.8, level / 12));
   const result = [...legs, ...opposite].flatMap((leg, index) => {

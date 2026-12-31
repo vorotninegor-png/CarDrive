@@ -38,7 +38,7 @@ function turn(piece: Piece, width: number): Sample[] {
   });
 }
 
-function verticalHairpin(): Sample[] {
+function verticalHairpin(sign: number): Sample[] {
   const sections = [
     { length: 10, angle: Math.PI / 2 },
     { length: 22, angle: 0 },
@@ -49,7 +49,7 @@ function verticalHairpin(): Sample[] {
   let pitch = 0;
   const p = new Vector3();
   const result: Sample[] = [{ position: p.clone(), forward: new Vector3(0, 0, 1), up: new Vector3(0, 1, 0) }];
-  for (const section of sections) {
+  for (const [sectionIndex, section] of sections.entries()) {
     const count = Math.ceil(section.length / .38);
     const step = section.length / count;
     for (let i = 1; i <= count; i++) {
@@ -57,8 +57,13 @@ function verticalHairpin(): Sample[] {
       const end = pitch + section.angle * i / count;
       p.y += Math.sin(mid) * step;
       p.z += Math.cos(mid) * step;
-      result.push({ position: p.clone(), forward: new Vector3(0, Math.sin(end), Math.cos(end)),
-        up: new Vector3(0, Math.cos(end), -Math.sin(end)) });
+      const t = i / count;
+      const lateral = sectionIndex === 2 ? sign * 16 * 30 * t ** 2 * (1 - t) ** 2 / section.length : 0;
+      if (sectionIndex === 2) p.x = sign * 16 * smooth(t);
+      const forward = new Vector3(lateral, Math.sin(end), Math.cos(end)).normalize();
+      const roll = sectionIndex === 2 ? sign * Math.PI * smooth(t) : sectionIndex > 2 ? sign * Math.PI : 0;
+      const up = new Vector3(0, Math.cos(end), -Math.sin(end)).applyAxisAngle(forward, roll);
+      result.push({ position: p.clone(), forward, up });
     }
     pitch += section.angle;
   }
@@ -143,7 +148,7 @@ function mergeTaper(piece: Piece): Sample[] {
 
 export function moduleShape(piece: Piece, width: number): Sample[] | undefined {
   if (isTurnModule(piece.kind)) return turn(piece, width);
-  if (piece.kind === 'verticalHairpin') return verticalHairpin();
+  if (piece.kind === 'verticalHairpin') return verticalHairpin(Math.sign(piece.angle) || 1);
   if (piece.kind === 'doubleLoop') return nestedLoop(piece.length);
   if (piece.kind === 'taperLoop') return taper(piece);
   if (piece.kind === 'mergeTaper') return mergeTaper(piece);

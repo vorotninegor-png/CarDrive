@@ -13,6 +13,7 @@ it('generates repeatable themed batches clear of the track without mutating trac
     expect(worldObjects(network, settings, layout.board)).toEqual(generated);
     expect(generated.objects.length > 0).toBe(theme !== 'empty');
     expect(generated.objects.every(free)).toBe(true);
+    if (theme === 'circuit') expect(generated.objects.some(item => item.kind === 'pit')).toBe(true);
     expect(worldObjects(network, { ...settings, density: 0 }, layout.board).objects).toEqual([]);
   }
   expect(free({ kind: 'tree', x: 0, z: 0, angle: 0, scale: 1 })).toBe(false);

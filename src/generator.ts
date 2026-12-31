@@ -1,3 +1,4 @@
+import { catalogRoute, routeTurns } from './catalog-route';
 import { diagonalRoute } from './diagonal-route';
 import { firstUnsafeBoost, safeBoost } from './boost-safety';
 import { centerBoard, fitsBoard } from './board';
@@ -305,6 +306,20 @@ function reserve(plan: Slot[], required: ReadonlySet<Kind>, attempt: number, lan
   return slots;
 }
 
+function placeBoosts(layout: Layout, network: Network, magnet: number) {
+  const pieces = layout.pieces;
+  let changed = false;
+  const open = pieces.map((piece, index) => piece.kind === 'straight' ? index : -1).filter(index => index >= 0);
+  for (const [index, piece] of pieces.entries()) {
+    if (piece.kind !== 'boost' || safeBoost(network, index, magnet)) continue;
+    const replacement = open.findIndex(position => safeBoost(network, position, magnet));
+    changed = true;
+    pieces[index] = stockPiece('straight');
+    if (replacement >= 0) pieces[open.splice(replacement, 1)[0]] = piece;
+  }
+  return changed ? compileLayout(layout) : network;
+}
+
 export function* planTracks(count: number, level: number, lanes: number, magnet: number, seed = Date.now(),
   selection: readonly Kind[] = [], legacyShuffle = false): Generator<number, Generated> {
   if (!Number.isInteger(count) || count < MIN_PIECES || count > MAX_PIECES || !Number.isInteger(level) || level < 1 || level > 10
@@ -328,9 +343,26 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
   for (let attempt = 0; attempt < 30; attempt++) {
     yield attempt + 1;
     const random = makeRandom(seed + attempt * 4099);
+    if (!legacyShuffle && [...required].some(kind => routeTurns.includes(kind))) {
+      const pieces = catalogRoute(count, lanes, required, random);
+      if (!pieces) break;
+      const layout: Layout = { name: 'Трасса ' + count + ' × ' + level, pieces, lanes };
+      let network = compileLayout(layout);
+      layout.board = centerBoard(network);
+      if (network.closed && fitsBoard(network, layout.board)) network = placeBoosts(layout, network, magnet);
+      if (network.closed && fitsBoard(network, layout.board) && firstUnsafeBoost(layout, network, magnet) < 0
+        && [...required].every(kind => pieces.some(piece => piece.kind === kind))
+        && network.courses.every(route => isDriveable(route.points, magnet, true))) return { layout, network };
+      reason = network.issue || 'Выбранные детали не образовали безопасный маршрут в границах площадки.';
+      continue;
+    }
     if (!legacyShuffle && !required.size && (level >= 5 || count < 60) && attempt < 4) {
       const randomRoute = seed + attempt * 4099;
       const routes = [diagonalRoute(count, level, lanes, makeRandom(randomRoute))];
+      if (level >= 5 && count >= 42 && count <= 200) {
+        const technical = diagonalRoute(count, level, lanes, makeRandom(randomRoute), false, true);
+        routes.unshift(technical);
+      }
       if (level >= 7 && count >= 42 && count <= 200) routes.unshift(diagonalRoute(count, level, lanes, makeRandom(randomRoute), true));
       for (const diagonal of routes) {
         if (!diagonal) continue;
@@ -396,16 +428,7 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
       reason = 'Для одной из дорожек нет безопасного темпа.'; continue;
     }
     if (!legacyShuffle) {
-      let changed = false;
-      const open = pieces.map((piece, index) => piece.kind === 'straight' ? index : -1).filter(index => index >= 0);
-      for (const [index, piece] of pieces.entries()) {
-        if (piece.kind !== 'boost' || safeBoost(network, index, magnet)) continue;
-        const replacement = open.findIndex(position => safeBoost(network, position, magnet));
-        changed = true;
-        pieces[index] = stockPiece('straight');
-        if (replacement >= 0) pieces[open.splice(replacement, 1)[0]] = piece;
-      }
-      if (changed) network = compileLayout(layout);
+      network = placeBoosts(layout, network, magnet);
       if (!network.closed || firstUnsafeBoost(layout, network, magnet) >= 0
         || [...required].some(kind => !pieces.some(piece => piece.kind === kind))) {
         reason = 'Не найден безопасный участок для ускорителя.';

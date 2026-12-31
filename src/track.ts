@@ -1,7 +1,7 @@
 
 import { CubicBezierCurve3, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
 import type { WorldSettings, Decoration } from './world-layout';
-import { isTurnModule, moduleShape } from './track-shapes';
+import { isTurnModule, moduleShape, turnModules } from './track-shapes';
 
 export const MIN_PIECES = 8;
 export const MAX_PIECES = 2500;
@@ -32,8 +32,9 @@ export interface Piece {
 }
 export interface Layout { name: string; pieces: Piece[]; lanes?: number; board?: [number, number]; world?: WorldSettings; decorations?: Decoration[] }
 export const palette = (Object.keys(kinds) as Kind[]).slice(0, 20);
-export const generatorPalette: Kind[] = [...palette, 'swapJump', 'wovenLoop', 'taperLoop', 'mergeTaper'];
-export const editorPalette: Kind[] = [...palette.filter(kind => kind !== 'turn' && kind !== 'bank' && kind !== 'vertical'), 'flat45', 'flat90', 'flat135', 'flat180', 'bank45', 'bank90', 'bank135', 'bank180', 'verticalHairpin', 'taperLoop', 'swapJump', 'wovenLoop', 'mergeTaper'];
+export const generatorPalette: Kind[] = [...palette.filter(kind => kind !== 'turn' && kind !== 'bank' && kind !== 'vertical'),
+  'swapJump', 'wovenLoop', 'taperLoop', 'mergeTaper', ...Object.keys(turnModules) as Kind[], 'verticalHairpin'];
+export const editorPalette = generatorPalette;
 export const defaultPiece = (kind: Kind): Piece => ({
   kind,
   length: ({ short: 5, straight: 10, long: 24, jump: 24, bridge: 38, spiral: 39, shuffle: 54,
