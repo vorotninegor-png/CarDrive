@@ -1,6 +1,6 @@
 import type { Network } from './network';
 
-export const BOARD_SIZE = 840;
+export const BOARD_SIZE = 2520;
 export type BoardCenter = [number, number];
 
 function bounds(network: Network) {

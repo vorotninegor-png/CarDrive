@@ -4,7 +4,7 @@ import { clearance as decorClearance, decorNames, defaults, parseWorld, randomWo
 import { isTurnModule } from './track-shapes';
 import { autoClose, kinds, generatorPalette, editorPalette, MAX_PIECES, type Layout, type Piece } from './track';
 import { buildTrack, planTracks, trackSeed } from './generator';
-import { centerBoard, fitsBoard } from './board';
+import { BOARD_SIZE, centerBoard, fitsBoard } from './board';
 import { stockPiece, closeStockStraights } from './stock';
 import { compileLayout, type Network } from './network';
 import { RoadCollision } from './road-collision';
@@ -356,7 +356,7 @@ function start() {
     if (next.board && !fitsBoard(fit, next.board)) {
       selected = previousSelection;
       renderEditor();
-      note('Деталь выходит за пределы площадки 840 × 840 м.');
+      note(`Деталь выходит за пределы площадки ${BOARD_SIZE} × ${BOARD_SIZE} м.`);
       return;
     }
     remember();

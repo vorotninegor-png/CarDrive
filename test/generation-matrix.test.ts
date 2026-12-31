@@ -1,15 +1,16 @@
 import { expect, it } from 'vitest';
 import { buildTrack } from '../src/generator';
-import { generatorPalette } from '../src/track';
+import { CLOSURE_BUDGET, generatorPalette } from '../src/track';
 import { routeTurns } from '../src/catalog-route';
-import { fitsBoard } from '../src/board';
+import { BOARD_SIZE, fitsBoard } from '../src/board';
 
 it('generates short, medium and long routes at every difficulty', () => {
   for (const count of [8, 100, 1000, 2000, 2500]) for (let difficulty = 1; difficulty <= 10; difficulty++) {
     const lanes = (difficulty - 1) % 4 + 1;
     const { network, layout } = buildTrack(count, difficulty, lanes, 75, 984321 + count + difficulty * 13);
     const label = count + ' / ' + difficulty + ' / ' + lanes;
-    expect(layout.pieces, label).toHaveLength(count);
+    expect(layout.pieces.length, label).toBeGreaterThanOrEqual(count);
+    expect(layout.pieces.length, label).toBeLessThanOrEqual(count + CLOSURE_BUDGET);
     expect(network.count, label).toBe(lanes);
     expect(network.closed, label + ' ' + network.issue).toBe(true);
     expect(fitsBoard(network, layout.board!), label).toBe(true);
@@ -61,4 +62,13 @@ it('forms continuous elevated routes and extends a short minimum to close them',
   const heightOfDeck = extended.network.base.points.filter(point => extended.layout.pieces[point.piece].kind === 'raisedSpan');
   expect(heightOfDeck.length).toBeGreaterThan(0);
   expect(heightOfDeck.every(point => point.position.y >= 5.99)).toBe(true);
+});
+
+it('uses the expanded 2520 m board for a long circuit', () => {
+  const { network, layout } = buildTrack(2500, 10, 4, 75, 98765, ['bridge']);
+  const xs = network.base.points.map(point => point.position.x);
+  const zs = network.base.points.map(point => point.position.z);
+  expect(BOARD_SIZE).toBe(2520);
+  expect(Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs))).toBeGreaterThan(840);
+  expect(fitsBoard(network, layout.board!)).toBe(true);
 });

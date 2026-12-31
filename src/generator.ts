@@ -3,7 +3,7 @@ import { randomWorld, type WorldSettings } from './world-layout';
 import { catalogRoute, routeTurns } from './catalog-route';
 import { diagonalRoute } from './diagonal-route';
 import { firstUnsafeBoost, safeBoost } from './boost-safety';
-import { centerBoard, fitsBoard } from './board';
+import { BOARD_SIZE, centerBoard, fitsBoard } from './board';
 import { isDriveable } from './dynamics';
 import { compileLayout, type Network } from './network';
 import { CORNER_CUT, splitStockTurn, stockPiece, straightUnits, turnKinds } from './stock';
@@ -14,7 +14,10 @@ type Point = [number, number];
 type Slot = { size: number } | { piece: Piece };
 type Crossing = { edge: number; offset: number; elevated: boolean };
 
-const SIDE = 400;
+const COMPACT_SIDE = 400;
+const MAX_SIDE = Math.floor((BOARD_SIZE - 40) / 2);
+const routeSide = (count: number, legacy: boolean) => legacy ? COMPACT_SIDE
+  : Math.min(MAX_SIDE, Math.max(COMPACT_SIDE, Math.round(count * .28)));
 const CUTS = CORNER_CUT * 2;
 const grades: Partial<Record<Kind, number>> = {
   bridge: 2, tunnel: 2, boost: 3, wave: 3, chicane: 4, vertical: 4, jump: 5,
@@ -35,9 +38,9 @@ function makeRandom(seed: number) {
   };
 }
 
-function footprint(count: number, level: number, quantum: number, entrance: number, attempt: number, random: () => number) {
+function footprint(count: number, level: number, quantum: number, entrance: number, attempt: number, random: () => number, side: number) {
   const edge = (size: number) => CUTS + Math.max(0, Math.min(
-    Math.floor((SIDE - CUTS) / quantum), Math.round((size - CUTS) / quantum),
+    Math.floor((side - CUTS) / quantum), Math.round((size - CUTS) / quantum),
   )) * quantum;
   if (count <= 18 || attempt % 6 === 5) {
     const a = edge(CUTS + entrance + (entrance ? 0 : quantum * (attempt % 3 + 1)));
@@ -59,9 +62,9 @@ function footprint(count: number, level: number, quantum: number, entrance: numb
   }
   const rowCapacity = 12;
   const rows = Math.min(rowCapacity, 2 * Math.max(1, Math.ceil((count * (level > 5 ? 2.9 : 3.7)) / (680 - level * 15))) + 2 * Math.floor(attempt / 7));
-  const width = edge(Math.min(SIDE, Math.max(90 + entrance, 92 + count / rows * (5.5 + attempt * .22))));
+  const width = edge(Math.min(side, Math.max(90 + entrance, 92 + count / rows * (5.5 + attempt * .22))));
   const left = Math.max(1, 1 + Math.round((CUTS / 2) / quantum)) * quantum;
-  const span = Math.max(CUTS + quantum, edge((SIDE - quantum) / Math.max(1, rows - 1)));
+  const span = Math.max(CUTS + quantum, edge((side - quantum) / Math.max(1, rows - 1)));
   const points: Point[] = [[0, 0], [width, 0]];
   let x = width;
   for (let i = 1; i < rows; i++) {
@@ -71,20 +74,20 @@ function footprint(count: number, level: number, quantum: number, entrance: numb
     x = i === rows - 1 ? 0 : i % 2 ? left + setback : width - setback;
     points.push([x, y]);
   }
-  if ((rows - 1) * span > SIDE) return null;
+  if ((rows - 1) * span > side) return null;
   return { points, crossing: -1 };
 }
 
-function wovenFootprint(count: number, level: number, random: () => number, addHairpin: boolean) {
+function wovenFootprint(count: number, level: number, random: () => number, addHairpin: boolean, side: number) {
   const rows = Math.min(12, 6 + 2 * Math.floor(count / 120) + (level >= 8 && count >= 130 ? 2 : 0) + (count >= 200 ? 2 : 0));
-  const center = 184 + Math.floor(random() * 32);
+  const center = Math.floor(side / 2) - 16 + Math.floor(random() * 32);
   const bands = rows - 1;
-  const spans = Math.floor((396 - bands * 4) / 8);
+  const spans = Math.floor((side - 4 - bands * 4) / 8);
   const heights = [0];
   for (let i = 1; i < rows; i++) heights.push(i * 4 + 8 * Math.round(i * spans / bands));
   const height = heights.at(-1)!;
   const widths = Array.from({ length: rows - 1 }, (_, i) => {
-    const outer = i % 2 ? 8 + Math.floor(random() * 38) : 350 + Math.floor(random() * 49);
+    const outer = i % 2 ? 8 + Math.floor(random() * 38) : side - 50 + Math.floor(random() * 49);
     const sign = i % 2 ? -1 : 1;
     return center + sign * (3 + 8 * Math.round((Math.abs(outer - center) - 3) / 8));
   });
@@ -108,8 +111,8 @@ function gcd(a: number, b: number): number { return b ? gcd(b, a % b) : a; }
 
 function rectangle(count: number, entrance: number, parts: Kind[], hairpins: boolean) {
   const budget = count - (hairpins ? 2 : 4);
-  if (budget < 0 || budget > (SIDE - CUTS) * 4) return null;
-  const max = SIDE - CUTS;
+  if (budget < 0 || budget > (COMPACT_SIDE - CUTS) * 4) return null;
+  const max = COMPACT_SIDE - CUTS;
   const reachable: number[][] = [[0]];
   const sizes = [...new Set(parts.map(kind => straightUnits[kind]!))];
   for (let span = 1; span <= max; span++) {
@@ -345,8 +348,13 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
   const worldRandom = world && randomWorld(world.seed + ':relief-route');
   const highland = world && world.terrain >= 24 && (['alpine', 'snow', 'canyon', 'forest'].includes(world.theme)
     || world.theme === 'random' && worldRandom!() < .60);
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    yield attempt + 1;
+  const expandedSide = routeSide(count, legacyShuffle);
+  const expandedAttempts = expandedSide > COMPACT_SIDE && attempts === 30 ? 3 : 0;
+  for (let pass = 0; pass < attempts + expandedAttempts; pass++) {
+    const expanded = pass < expandedAttempts;
+    const attempt = expanded ? pass : pass - expandedAttempts;
+    const sideLimit = expanded ? expandedSide : COMPACT_SIDE;
+    yield pass + 1;
     const random = makeRandom(seed + attempt * 4099);
     if (!legacyShuffle && [...required].some(kind => routeTurns.includes(kind) || isElevationModule(kind))) {
       const pieces = catalogRoute(count, lanes, required, random);
@@ -359,7 +367,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
         && [...required].every(kind => pieces.some(piece => piece.kind === kind))
         && network.courses.every(route => isDriveable(route.points, magnet, true))) return { layout, network };
       reason = network.issue || (!fitsBoard(network, layout.board)
-        ? 'Компоновка выбранных деталей выходит за пределы площадки 840 × 840 м.'
+        ? `Компоновка выбранных деталей выходит за пределы площадки ${BOARD_SIZE} × ${BOARD_SIZE} м.`
         : 'С выбранными деталями не найден безопасный маршрут для всех дорожек.');
       continue;
     }
@@ -390,11 +398,11 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     const useRectangle = attempt >= 12 && attempt % 3 !== 2;
     const woven = (count >= 70 || required.has('hairpin') && count >= 32) && (level >= 3 || required.has('bridge'))
       && choices.includes('bridge') && attempt % 7 < 5 && !useRectangle
-      ? wovenFootprint(count, level, random, required.has('hairpin')) : undefined;
+      ? wovenFootprint(count, level, random, required.has('hairpin'), sideLimit) : undefined;
     let shape = woven ?? (useRectangle ? rectangle(count - entry.length, entrance, choices, required.has('hairpin') && !required.has('turn') && !required.has('bank'))
-      : footprint(count, level, quantum, entrance, attempt, random));
+      : footprint(count, level, quantum, entrance, attempt, random, sideLimit));
     if (!woven && !useRectangle && required.has('hairpin') && attempt % 8 === 7) {
-      const side = CUTS + quantum * Math.min(Math.floor((SIDE - CUTS) / quantum), Math.ceil((entrance + count * (2 + attempt % 5)) / quantum));
+      const side = CUTS + quantum * Math.min(Math.floor((sideLimit - CUTS) / quantum), Math.ceil((entrance + count * (2 + attempt % 5)) / quantum));
       shape = { points: [[0, 0], [0, side], [CUTS, side], [CUTS, 0]], crossing: -1 };
     }
     if (!shape || shape.crossing >= 0 && !choices.includes('bridge')) continue;

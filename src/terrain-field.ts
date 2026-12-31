@@ -2,7 +2,7 @@ import type { Network } from './network';
 import { BOARD_SIZE } from './board';
 import { randomWorld, type Theme, type WorldSettings } from './world-layout';
 
-const divisions = 96;
+const divisions = Math.ceil(BOARD_SIZE / 8.75);
 const stride = divisions + 1;
 const step = BOARD_SIZE / divisions;
 const fade = (value: number) => {
@@ -61,7 +61,7 @@ export function terrainField(network: Network, world: WorldSettings, theme: Them
   if (world.terrain > 10 && ['alpine', 'forest', 'snow', 'canyon'].includes(theme)) {
     for (const side of rng() > .5 ? [1, -1] : [-1, 1]) {
       const current: typeof river = [];
-      for (let i = 3; i <= 76; i++) {
+      for (let i = 3; i <= Math.floor(divisions * .8); i++) {
         const z = near + i * step;
         const x = board[0] + side * (BOARD_SIZE * .40 + 22 * Math.sin(i / 10 + phase[0]));
         if (probe(distances, x, z) > 27 || probe(ceiling, x, z) > 4.5) current.push({ x, z });

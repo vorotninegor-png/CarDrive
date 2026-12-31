@@ -1,3 +1,4 @@
+import { BOARD_SIZE } from './board';
 import type { Network } from './network';
 
 export const themes = {
@@ -27,6 +28,7 @@ export type Decoration = { kind: DecorKind; x: number; z: number; angle: number;
 const size: Record<DecorKind, number> = { tree: 2.6, pine: 2.5, bush: 1.4, grass: .5, flower: .5, rock: 1.5,
   pit: 12, garage: 9, tower: 4, marshal: 1, flag: 2, sign: 2, cones: 3, containers: 7, falls: 8,
   ridge: 8, pond: 13, building: 6, factory: 8, stand: 10, fence: 3, lamp: 1.3, banner: 3.2, tyres: 1 };
+const boardHalf = BOARD_SIZE / 2;
 const cell = 12;
 const key = (x: number, z: number) => Math.floor(x / cell) + ':' + Math.floor(z / cell);
 export function clearance(network: Network) {
@@ -93,7 +95,7 @@ export function worldObjects(network: Network, options: WorldSettings, board: [n
       const garage: Decoration = { kind: 'garage', x: pit.x + side * sideX * 8,
         z: pit.z + side * sideZ * 8, angle: heading + side * Math.PI / 2, scale: 1 };
       if (free(pit) && free(garage) && [pit, garage].every(item =>
-        Math.abs(item.x - board[0]) < 397 && Math.abs(item.z - board[1]) < 397)) {
+        Math.abs(item.x - board[0]) < boardHalf - 23 && Math.abs(item.z - board[1]) < boardHalf - 23)) {
         objects.push(pit, garage);
         break;
       }
@@ -115,13 +117,13 @@ export function worldObjects(network: Network, options: WorldSettings, board: [n
     const angle = trackside ? heading + Math.PI / 2 * side : axis;
     const radius = trackside ? 8 + rng() * 24 : 5 + rng() * (kind === 'ridge' ? 110 : 52);
     const acrossBoard = !['circuit', 'city', 'industrial'].includes(theme) && rng() < .38;
-    const x = acrossBoard ? board[0] + (rng() - .5) * 792 : (point?.position.x ?? board[0]) + Math.cos(axis) * radius;
-    const z = acrossBoard ? board[1] + (rng() - .5) * 792 : (point?.position.z ?? board[1]) + Math.sin(axis) * radius;
+    const x = acrossBoard ? board[0] + (rng() - .5) * (BOARD_SIZE - 48) : (point?.position.x ?? board[0]) + Math.cos(axis) * radius;
+    const z = acrossBoard ? board[1] + (rng() - .5) * (BOARD_SIZE - 48) : (point?.position.z ?? board[1]) + Math.sin(axis) * radius;
     const cover = .5 + .5 * Math.sin(x / 46 + phases[0] + Math.cos(z / 68)) * Math.cos(z / 53 + phases[1]);
     if (plants.has(kind) && rng() > (kind === 'grass' || kind === 'flower' ? 1 - .65 * cover : .12 + .88 * cover ** 2)) continue;
     const scale = .65 + rng() * (kind === 'ridge' ? 1 + options.terrain / 100 : .75);
     const object = { kind, x, z, angle, scale };
-    if (Math.abs(x - board[0]) > 412 || Math.abs(z - board[1]) > 412 || !free(object)) continue;
+    if (Math.abs(x - board[0]) > boardHalf - 8 || Math.abs(z - board[1]) > boardHalf - 8 || !free(object)) continue;
     if (objects.some(item => (item.kind === 'pit' || item.kind === 'garage') &&
       Math.hypot(item.x - x, item.z - z) < size[item.kind] + size[kind] * scale)) continue;
     const cluster = key(x * 12 / (size[kind] * 2.3), z * 12 / (size[kind] * 2.3)) + ':' + kind;

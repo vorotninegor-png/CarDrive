@@ -99,7 +99,7 @@ export function view(host: HTMLElement) {
   const sky = skyView();
   scene.add(sky.mesh);
   const ambience = new Color();
-  const grid = new GridHelper(BOARD_SIZE, 42, 0xa49e9a, 0xbdb6af);
+  const grid = new GridHelper(BOARD_SIZE, BOARD_SIZE / 20, 0xa49e9a, 0xbdb6af);
   grid.position.y = -.67;
   scene.add(grid);
   const materialCanvas = document.createElement('canvas');
@@ -534,7 +534,7 @@ export function view(host: HTMLElement) {
     } else selector.visible = false;
     camera.position.copy(center).add(new Vector3(radius * .94, radius * 1.22, -radius * 1.01));
     camera.up.set(0, 1, 0);
-    camera.far = Math.max(850, radius * 4);
+    camera.far = Math.max(BOARD_SIZE * 1.75, radius * 4);
     camera.updateProjectionMatrix();
     orbit.target.copy(center);
     orbit.update();
@@ -548,7 +548,7 @@ export function view(host: HTMLElement) {
     size();
     if (overview || mode === 'free') {
       camera.up.set(0, 1, 0);
-      camera.far = Math.max(camera.far, 900);
+      camera.far = Math.max(camera.far, BOARD_SIZE * 1.75);
       camera.updateProjectionMatrix();
     } else {
       camera.far = 710;
