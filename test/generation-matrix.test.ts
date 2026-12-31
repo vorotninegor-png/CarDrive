@@ -36,3 +36,29 @@ it('checks requested sizes with multiple seeds and actual modern modules', () =>
   expect(generatorPalette).toContain('verticalHairpin');
 }, 30000);
 
+
+it('forms continuous elevated routes and extends a short minimum to close them', async () => {
+  const { stockPiece } = await import('../src/stock');
+  const { compileLayout } = await import('../src/network');
+  const { elevationModules } = await import('../src/track-shapes');
+  for (const lanes of [1, 2, 3, 4]) for (const kind of Object.keys(elevationModules) as (keyof typeof elevationModules)[]) {
+    const part = stockPiece(kind);
+    const single = compileLayout({ name: kind, lanes, pieces: [part, stockPiece('straight')] });
+    const socket = single.base.points[single.base.offsets[1]];
+    expect(socket.position.y, kind).toBeCloseTo(part.rise!, 6);
+    expect(socket.forward.y, kind).toBeCloseTo(0, 5);
+    expect(socket.up.y, kind).toBeCloseTo(1, 6);
+    expect(single.problems.size, kind).toBe(0);
+  }
+  for (const kind of Object.keys(elevationModules) as (keyof typeof elevationModules)[]) {
+    const result = buildTrack(100, 8, 4, 75, 46219, [kind]);
+    expect(result.network.closed, kind).toBe(true);
+    expect(result.layout.pieces.some(piece => piece.kind === kind), kind).toBe(true);
+  }
+  const extended = buildTrack(8, 7, 4, 75, 46219, ['raisedSpan']);
+  expect(extended.layout.pieces.length).toBeGreaterThan(8);
+  expect(extended.network.closed).toBe(true);
+  const heightOfDeck = extended.network.base.points.filter(point => extended.layout.pieces[point.piece].kind === 'raisedSpan');
+  expect(heightOfDeck.length).toBeGreaterThan(0);
+  expect(heightOfDeck.every(point => point.position.y >= 5.99)).toBe(true);
+});

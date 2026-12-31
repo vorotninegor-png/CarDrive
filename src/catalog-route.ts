@@ -1,12 +1,12 @@
 import { stockPiece, straightUnits } from './stock';
 import type { Kind, Piece } from './track';
-import type { TurnModule } from './track-shapes';
+import { elevationModules, isElevationModule, oppositeGrade, type TurnModule } from './track-shapes';
 
-export const routeTurns: Kind[] = ['flat45', 'flat90', 'flat135', 'flat180', 'bank45', 'bank90', 'bank135', 'bank180', 'verticalHairpin'];
+export const routeTurns: Kind[] = ['flat45', 'flat90', 'flat135', 'flat180', 'bank45', 'bank90', 'bank135', 'bank180', 'verticalHairpin', 'riseTurn', 'fallTurn'];
 export function catalogRoute(count: number, lanes: number, required: ReadonlySet<Kind>, random: () => number) {
   const selected = [...required].filter(kind => routeTurns.includes(kind) || kind === 'hairpin');
   const winding = random() < .5 ? -1 : 1;
-  if (!selected.length) return undefined;
+  if (!selected.length) selected.push('flat45', 'flat135');
   const corners: Piece[] = [];
   let angle = 0;
   for (const kind of selected) {
@@ -32,18 +32,27 @@ export function catalogRoute(count: number, lanes: number, required: ReadonlySet
     opposite[0].unshift(stockPiece('long'));
   }
   const spans = legs.map(leg => leg.reduce((sum, piece) => sum + piece.length, 0));
+  const spanOf = (kind: Kind) => straightUnits[kind] ?? (isElevationModule(kind) ? elevationModules[kind].length / 2 : 0);
   const items = [...required].filter(kind => !selected.includes(kind) && kind !== 'start' && kind !== 'shuffle')
-    .sort((a, b) => (straightUnits[b] ?? 0) - (straightUnits[a] ?? 0));
+    .sort((a, b) => spanOf(b) - spanOf(a));
   const shuffleLeg = Math.floor(random() * legs.length);
   for (const kind of items) {
-    if (!straightUnits[kind]) return undefined;
+    if (!spanOf(kind)) return undefined;
     const targets = spans.map((span, index) => ({ index, score: span + random() * 135 })).sort((a, b) => a.score - b.score);
     const leg = kind === 'swapJump' || kind === 'wovenLoop' ? shuffleLeg : targets[0].index;
     const piece = stockPiece(kind, random() < .5 ? 1 : -1);
     spans[leg] += piece.length;
+    if (kind === 'raisedSpan') {
+      const ramp = stockPiece('levelLink');
+      const down = oppositeGrade(ramp);
+      legs[leg].push(ramp, piece, down);
+      opposite[leg].unshift(ramp, piece, down);
+      spans[leg] += ramp.length + down.length;
+      continue;
+    }
     legs[leg].push(piece);
     if (kind === 'wovenLoop' || kind === 'swapJump') opposite[leg].push(piece);
-    else opposite[leg].unshift(piece);
+    else opposite[leg].unshift(oppositeGrade(piece));
   }
   let remaining = count - 2 * corners.length
     - [...legs, ...opposite].reduce((total, leg) => total + leg.length, 0);
@@ -60,7 +69,10 @@ export function catalogRoute(count: number, lanes: number, required: ReadonlySet
     legs[leg].push(piece);
     opposite[leg].unshift(piece);
   }
-  const track = [...legs, ...opposite].flatMap((leg, index) => [...leg, corners[index % corners.length]]);
+  const track = [...legs, ...opposite].flatMap((leg, index) => {
+    const corner = corners[index % corners.length];
+    return [...leg, index < corners.length ? corner : oppositeGrade(corner)];
+  });
   const start = track.findIndex(piece => piece.kind === 'start');
   return track.slice(start).concat(track.slice(0, start));
 }

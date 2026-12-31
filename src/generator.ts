@@ -1,3 +1,4 @@
+import { isElevationModule } from './track-shapes';
 import { catalogRoute, routeTurns } from './catalog-route';
 import { diagonalRoute } from './diagonal-route';
 import { firstUnsafeBoost, safeBoost } from './boost-safety';
@@ -5,7 +6,7 @@ import { centerBoard, fitsBoard } from './board';
 import { isDriveable } from './dynamics';
 import { compileLayout, type Network } from './network';
 import { CORNER_CUT, splitStockTurn, stockPiece, straightUnits, turnKinds } from './stock';
-import { kinds, MAX_PIECES, MIN_PIECES, generatorPalette, palette, type Kind, type Layout, type Piece } from './track';
+import { CLOSURE_BUDGET, kinds, MAX_PIECES, MIN_PIECES, generatorPalette, palette, type Kind, type Layout, type Piece } from './track';
 
 export type Generated = { layout: Layout; network: Network };
 type Point = [number, number];
@@ -320,10 +321,10 @@ function placeBoosts(layout: Layout, network: Network, magnet: number) {
   return changed ? compileLayout(layout) : network;
 }
 
-export function* planTracks(count: number, level: number, lanes: number, magnet: number, seed = Date.now(),
-  selection: readonly Kind[] = [], legacyShuffle = false): Generator<number, Generated> {
-  if (!Number.isInteger(count) || count < MIN_PIECES || count > MAX_PIECES || !Number.isInteger(level) || level < 1 || level > 10
-    || !Number.isInteger(lanes) || lanes < 1 || lanes > 4) throw new RangeError('Параметры генерации вне диапазона.');
+class RouteExhausted extends Error {}
+
+function* planExact(count: number, level: number, lanes: number, magnet: number, seed: number,
+  selection: readonly Kind[], legacyShuffle: boolean, attempts: number): Generator<number, Generated> {
   const required = new Set(selection);
   if (required.has('shuffle') && lanes === 1) throw new Error('Для детали «Перемешивание» нужны две дорожки или больше.');
   if (required.size > count) throw new Error('Увеличьте число элементов, чтобы поместились все выбранные детали.');
@@ -340,10 +341,10 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
   const choices = safe.filter(kind => (grades[kind] ?? 1) <= level && kind !== 'wovenLoop' && kind !== 'swapJump');
   const quantum = safe.map(k => straightUnits[k]!).reduce(gcd);
   let reason = '';
-  for (let attempt = 0; attempt < 30; attempt++) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
     yield attempt + 1;
     const random = makeRandom(seed + attempt * 4099);
-    if (!legacyShuffle && [...required].some(kind => routeTurns.includes(kind))) {
+    if (!legacyShuffle && [...required].some(kind => routeTurns.includes(kind) || isElevationModule(kind))) {
       const pieces = catalogRoute(count, lanes, required, random);
       if (!pieces) break;
       const layout: Layout = { name: 'Трасса ' + count + ' × ' + level, pieces, lanes };
@@ -366,6 +367,9 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
         routes.unshift(technical);
       }
       if (level >= 7 && count >= 42 && count <= 200) routes.unshift(diagonalRoute(count, level, lanes, makeRandom(randomRoute), true));
+      if (level >= 6 && count >= 70 && count <= 1100 && seed % 3 !== 0) {
+        routes.unshift(diagonalRoute(count, level, lanes, makeRandom(randomRoute), false, count <= 200, true));
+      }
       for (const diagonal of routes) {
         if (!diagonal) continue;
         const layout: Layout = { name: 'Трасса ' + count + ' × ' + level, pieces: diagonal, lanes };
@@ -439,7 +443,32 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
     }
     return { layout, network };
   }
-  throw new Error('Не удалось собрать ' + count + ' деталей с заданными условиями на площадке. ' + (reason || 'Попробуйте увеличить число деталей или снять часть отметок.'));
+  throw new RouteExhausted('Не удалось собрать ' + count + ' деталей с заданными условиями на площадке. ' + (reason || 'Попробуйте увеличить число деталей или снять часть отметок.'));
+}
+
+export function* planTracks(count: number, level: number, lanes: number, magnet: number, seed = Date.now(),
+  selection: readonly Kind[] = [], legacyShuffle = false): Generator<number, Generated> {
+  if (!Number.isInteger(count) || count < MIN_PIECES || count > MAX_PIECES || !Number.isInteger(level) || level < 1 || level > 10
+    || !Number.isInteger(lanes) || lanes < 1 || lanes > 4) throw new RangeError('Параметры генерации вне диапазона.');
+  const min = legacyShuffle ? count : Math.max(count, new Set(selection).size);
+  const ceiling = count + (legacyShuffle ? 0 : CLOSURE_BUDGET);
+  let attempt = 0;
+  let failure = '';
+  for (let size = min; size <= ceiling; size++) {
+    const candidates = planExact(size, level, lanes, magnet, seed, selection, legacyShuffle, size === count || legacyShuffle ? 30 : 6);
+    try {
+      let candidate = candidates.next();
+      while (!candidate.done) {
+        yield ++attempt;
+        candidate = candidates.next();
+      }
+      return candidate.value;
+    } catch (error) {
+      if (!(error instanceof RouteExhausted)) throw error;
+      failure = error.message;
+    }
+  }
+  throw new Error(failure || 'Увеличьте минимальную длину трассы для выбранного набора деталей.');
 }
 
 export function buildTrack(count: number, difficulty: number, lanes: number, magnet: number, seed = Date.now(),

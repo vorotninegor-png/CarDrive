@@ -1,5 +1,5 @@
 import { CubicBezierCurve3, Vector3 } from 'three';
-import { isTurnModule, turnModules } from './track-shapes';
+import { elevationModules, isElevationModule, isTurnModule, turnModules } from './track-shapes';
 import { compile, MAX_PIECES, defaultPiece, type Kind, type Piece } from './track';
 
 export const SOCKET_UNIT = 2;
@@ -51,6 +51,12 @@ function helix(): Arc[] {
 
 export function stockPiece(kind: Kind, direction = 1): Piece {
   const base = { ...defaultPiece(kind), stock: true as const };
+  if (isElevationModule(kind)) {
+    const { length, rise } = elevationModules[kind];
+    const sign = Math.sign(direction || 1);
+    return { ...base, length, rise: kind === 'levelLink' ? rise * sign : rise,
+      angle: kind === 'riseTurn' || kind === 'fallTurn' ? 45 * sign : 0 };
+  }
   if (isTurnModule(kind)) return { ...base, length: 40 + 28 * turnModules[kind] * Math.PI / 180,
     radius: 28, angle: Math.sign(direction || 1) * turnModules[kind] };
   if (kind === 'mergeTaper') return { ...base, length: 244, angle: Math.sign(direction || 1) };

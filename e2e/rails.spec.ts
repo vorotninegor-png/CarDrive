@@ -33,10 +33,10 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   await page.getByRole('button', { name: 'Генерация трассы', exact: true }).click();
   const generator = page.locator('#generate');
   const parts = generator.locator('#generator-parts input');
-  await expect(parts).toHaveCount(30);
+  await expect(parts).toHaveCount(38);
   await expect(generator.locator('#generator-parts input:checked')).toHaveCount(0);
   await generator.getByRole('button', { name: 'Выбрать все', exact: true }).click();
-  await expect(generator.locator('#generator-parts input:checked')).toHaveCount(30);
+  await expect(generator.locator('#generator-parts input:checked')).toHaveCount(38);
   await generator.getByRole('button', { name: 'Снять все', exact: true }).click();
   await expect(generator.locator('#generator-parts input:checked')).toHaveCount(0);
   await generator.getByLabel('Мост', { exact: true }).check();

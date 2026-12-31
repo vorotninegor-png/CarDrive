@@ -339,7 +339,7 @@ function start() {
     editorLength.value = piece ? String(Number(piece.length.toFixed(1))) : '';
     editorAngle.value = piece ? String(Number(piece.angle.toFixed(1))) : '';
     button('rotate').disabled = !piece || ['join', 'shuffle', 'start'].includes(piece.kind);
-    button('mirror').disabled = !piece?.stock || !(['turn', 'bank', 'hairpin', 'taperLoop'].includes(piece.kind) || isTurnModule(piece.kind));
+    button('mirror').disabled = !piece?.stock || !(['turn', 'bank', 'hairpin', 'taperLoop', 'riseTurn', 'fallTurn', 'levelLink'].includes(piece.kind) || isTurnModule(piece.kind));
     button('delete').disabled = !piece;
     button('move-up').disabled = !canMove(-1);
     button('move-down').disabled = !canMove(1);
@@ -591,7 +591,7 @@ function start() {
   button('rotate').onclick = () => edit(pieces => { pieces[selected].rotation = (pieces[selected].rotation + 90) % 360; });
   button('mirror').onclick = () => edit(pieces => {
     const piece = pieces[selected];
-    pieces[selected] = { ...stockPiece(piece.kind, -Math.sign(piece.angle)), rotation: piece.rotation };
+    pieces[selected] = { ...stockPiece(piece.kind, -Math.sign(piece.kind === 'levelLink' ? piece.rise ?? 6 : piece.angle)), rotation: piece.rotation };
   });
   button('delete').onclick = () => edit(pieces => { pieces.splice(selected, 1); });
   editorLength.onchange = () => { if (!editorLength.disabled && editorLength.checkValidity()) edit(pieces => { pieces[selected].length = editorLength.valueAsNumber; delete pieces[selected].radius; }); };
@@ -638,7 +638,8 @@ function start() {
       const fit = compileLayout({ ...layout, pieces });
       return fit.closed && (!layout.board || fitsBoard(fit, layout.board));
     };
-    const result = layout.board ? closeStockStraights(parts, check, tail) : autoClose(parts, course.count, check, tail);
+    const result = (layout.board ? closeStockStraights(parts, check, tail) : null)
+      ?? autoClose(parts, course.count, check, tail);
     if (!result) {
       note('Не найден безопасный стык. Измените последние элементы или разведите участки трассы.');
       return;
@@ -777,6 +778,7 @@ function start() {
       undo.length = redo.length = 0;
       change({ ...generated, world: worldSettings(effectiveSeed) }, true, true, network);
       status(generated.pieces.length + ' элементов · сложность ' + level + ' · ' + network.count + ' дор. · замкнута'
+        + ' · задано ' + size + ' · для замыкания +' + (generated.pieces.length - size)
         + (storageError ? ' · ' + storageError : ''));
     } catch (error) {
       status((error as Error).message + ' Осталась предыдущая трасса.');

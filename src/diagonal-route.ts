@@ -4,11 +4,12 @@ import type { Piece } from './track';
 
 // Opposite headings receive equal socket lengths. The order and types of
 // straight-span modules can vary independently without changing closure.
-export function diagonalRoute(count: number, level: number, lanes: number, random: () => number, serpentine = false, chicanes = false): Piece[] | undefined {
+export function diagonalRoute(count: number, level: number, lanes: number, random: () => number, serpentine = false, chicanes = false, elevation = false): Piece[] | undefined {
   const turns = count < 20 ? (random() < .5 ? [45, 135] : [135, 45])
     : count < 36 || level <= 4 ? [45, 45, 90]
     : random() < .42 ? [135, -90, 45, 90] : [45, -45, 45, 45, 45, 45];
-  const odd = count % 2;
+  const gradeParts = elevation ? 5 : 0;
+  const odd = (count - gradeParts) % 2;
   const snakeAngle = level >= 9 && random() < .5 ? 180 : 90;
   const snakeCount = 3 + Math.floor(random() * 4);
   const compensation = snakeCount % 2;
@@ -18,7 +19,7 @@ export function diagonalRoute(count: number, level: number, lanes: number, rando
     stockPiece(i === snakeCount - 1 && compensation ? 'straight' : 'short')]).flat() : [];
   const sign = chicanes && random() < .5 ? -1 : 1;
   const sBend = (side: number) => [stockPiece('flat45', side), stockPiece(level >= 7 ? 'bank90' : 'flat90', -side), stockPiece('flat45', side)];
-  const fixed = 2 * turns.length + 2 + (lanes > 1 ? 2 : 0) + odd * 7 + 2 * snake.length + (chicanes ? 6 : 0);
+  const fixed = 2 * turns.length + 2 + (lanes > 1 ? 2 : 0) + odd * 7 + 2 * snake.length + (chicanes ? 6 : 0) + gradeParts;
   if (count < fixed) return;
   const legs: Piece[][] = turns.map(() => []);
   const opposite: Piece[][] = turns.map(() => []);
@@ -30,6 +31,11 @@ export function diagonalRoute(count: number, level: number, lanes: number, rando
     opposite[0].unshift(stockPiece('long'));
   }
   if (snake.length) { legs[1].push(...snake); opposite[1].push(...snake); }
+  if (elevation) {
+    const index = Math.min(2, legs.length - 1);
+    legs[index].push(stockPiece('climb'), stockPiece('raisedSpan'), stockPiece('descent'));
+    opposite[index].push(stockPiece('long'), stockPiece('straight'));
+  }
   for (let i = fixed; i < count; i += 2) {
     const leg = Math.floor(random() * legs.length);
     const variation = random();

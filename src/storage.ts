@@ -1,6 +1,6 @@
 
 import { decorNames, parseWorld, type Decoration } from './world-layout';
-import { MAX_PIECES, kinds, type Layout, type Piece, type Kind } from './track';
+import { CLOSURE_BUDGET, MAX_PIECES, kinds, type Layout, type Piece, type Kind } from './track';
 
 export interface SavedTrack { id: string; date: number; layout: Layout }
 type PackedPiece = [Kind, number, number, number, number[][]?, number?, number?, number?, boolean?, Piece['spline']?, true?];
@@ -52,7 +52,7 @@ export function exportLayout(layout: Layout) {
 export function parseLayout(text: string): Layout {
   const value = JSON.parse(text) as { name?: unknown; pieces?: unknown; format?: unknown; lanes?: unknown; board?: unknown; world?: unknown; decorations?: unknown };
   if (value.format !== 'cardrive-track-1' || typeof value.name !== 'string' || !Array.isArray(value.pieces)
-      || value.pieces.length > MAX_PIECES + 3) throw new Error('Неизвестный формат трассы.');
+      || value.pieces.length > MAX_PIECES + CLOSURE_BUDGET) throw new Error('Неизвестный формат трассы.');
   const pieces: Piece[] = value.pieces.map(p => {
     if (!p || !Object.hasOwn(kinds, p.kind) || !Number.isFinite(p.length) || p.length < 1 || p.length > (p.spline ? 12000 : 4000)
         || !Number.isFinite(p.angle) || Math.abs(p.angle) > 180 || !Number.isFinite(p.rotation)) {

@@ -2,10 +2,11 @@
 import { CubicBezierCurve3, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
 import { JUMP_LANDING, JUMP_LIP } from './jump';
 import type { WorldSettings, Decoration } from './world-layout';
-import { isTurnModule, moduleShape, turnModules } from './track-shapes';
+import { elevationModules, isTurnModule, moduleShape, turnModules } from './track-shapes';
 
 export const MIN_PIECES = 8;
 export const MAX_PIECES = 2500;
+export const CLOSURE_BUDGET = 24;
 export const kinds = {
   turn: 'Поворот', long: 'Длинная прямая', short: 'Короткая прямая', straight: 'Средняя прямая',
   loop: 'Синхронная петля', asyncLoop: 'Асинхронная петля', barrel: 'Бочка', bridge: 'Мост',
@@ -15,7 +16,9 @@ export const kinds = {
   flat45: 'Плоский поворот 45°', flat90: 'Плоский поворот 90°', flat135: 'Плоский поворот 135°', flat180: 'Плоский поворот 180°',
   bank45: 'Наклонный поворот 45°', bank90: 'Наклонный поворот 90°', bank135: 'Наклонный поворот 135°', bank180: 'Наклонный поворот 180°',
   verticalHairpin: 'Вертикальная шпилька', taperLoop: 'Сужающаяся боковая спираль', swapJump: 'Трамплин с перемешиванием', wovenLoop: 'Асинхронная петля с перемешиванием', mergeTaper: 'Спираль с объединением и внутренней бочкой',
-  climb: 'Подъём', descent: 'Спуск', join: 'Замыкание',
+  climb: 'Плавный подъём', descent: 'Плавный спуск', steepClimb: 'Крутой подъём', steepDescent: 'Крутой спуск',
+  riseTurn: 'Поворот с набором высоты', fallTurn: 'Поворот со снижением высоты',
+  raisedSpan: 'Прямая на верхнем уровне', levelLink: 'Переход между уровнями', join: 'Замыкание',
 } as const;
 export type Kind = keyof typeof kinds;
 export interface Piece {
@@ -34,7 +37,7 @@ export interface Piece {
 export interface Layout { name: string; pieces: Piece[]; lanes?: number; board?: [number, number]; world?: WorldSettings; decorations?: Decoration[] }
 export const palette = (Object.keys(kinds) as Kind[]).slice(0, 20);
 export const generatorPalette: Kind[] = [...palette.filter(kind => kind !== 'turn' && kind !== 'bank' && kind !== 'vertical'),
-  'swapJump', 'wovenLoop', 'taperLoop', 'mergeTaper', ...Object.keys(turnModules) as Kind[], 'verticalHairpin'];
+  'swapJump', 'wovenLoop', 'taperLoop', 'mergeTaper', ...Object.keys(turnModules) as Kind[], 'verticalHairpin', ...Object.keys(elevationModules) as Kind[]];
 export const editorPalette = generatorPalette;
 export const defaultPiece = (kind: Kind): Piece => ({
   kind,

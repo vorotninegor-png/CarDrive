@@ -5,6 +5,14 @@ export const turnModules = {
   flat45: 45, flat90: 90, flat135: 135, flat180: 180,
   bank45: 45, bank90: 90, bank135: 135, bank180: 180,
 } as const;
+export const elevationModules = {
+  climb: { length: 48, rise: 5 }, descent: { length: 48, rise: -5 },
+  steepClimb: { length: 64, rise: 12 }, steepDescent: { length: 64, rise: -12 },
+  riseTurn: { length: 40 + 28 * Math.PI / 4, rise: 5 }, fallTurn: { length: 40 + 28 * Math.PI / 4, rise: -5 },
+  raisedSpan: { length: 32, rise: 0 }, levelLink: { length: 80, rise: 6 },
+} as const;
+export type ElevationModule = keyof typeof elevationModules;
+export function isElevationModule(kind: Kind): kind is ElevationModule { return Object.hasOwn(elevationModules, kind); }
 export type TurnModule = keyof typeof turnModules;
 export function isTurnModule(kind: Kind): kind is TurnModule { return Object.hasOwn(turnModules, kind); }
 
@@ -36,6 +44,31 @@ function turn(piece: Piece, width: number): Sample[] {
     const roll = banked ? -sign * Math.PI / 4 * smooth(Math.min(1, s / ramp, (length - s) / ramp)) : 0;
     return { position: position.clone(), forward, up: new Vector3(0, 1, 0).applyAxisAngle(forward, roll) };
   });
+}
+
+function elevation(piece: Piece, width: number): Sample[] {
+  const kind = piece.kind as ElevationModule;
+  const rise = piece.rise ?? elevationModules[kind].rise;
+  const curved = kind === 'riseTurn' || kind === 'fallTurn';
+  const profile = curved ? turn({ ...piece, kind: 'flat45' }, width) : samplePath(Math.ceil(piece.length / .50),
+    t => new Vector3(0, 0, t * piece.length), () => new Vector3(0, 1, 0));
+  return profile.map((point, i) => {
+    const t = i / (profile.length - 1);
+    const grade = rise * 30 * t ** 2 * (1 - t) ** 2 / piece.length;
+    point.position.y = rise * smooth(t);
+    point.forward.y = grade;
+    point.forward.normalize();
+    const right = new Vector3().crossVectors(point.up, point.forward).normalize();
+    point.up.crossVectors(point.forward, right).normalize();
+    return point;
+  });
+}
+
+export function oppositeGrade(piece: Piece): Piece {
+  const partners = { climb: 'descent', descent: 'climb', steepClimb: 'steepDescent', steepDescent: 'steepClimb',
+    riseTurn: 'fallTurn', fallTurn: 'riseTurn', levelLink: 'levelLink', raisedSpan: 'raisedSpan' } as const;
+  return isElevationModule(piece.kind) ? { ...piece, kind: partners[piece.kind],
+    rise: -(piece.rise ?? elevationModules[piece.kind].rise) } : piece;
 }
 
 function verticalHairpin(sign: number): Sample[] {
@@ -148,6 +181,7 @@ function mergeTaper(piece: Piece): Sample[] {
 
 export function moduleShape(piece: Piece, width: number): Sample[] | undefined {
   if (isTurnModule(piece.kind)) return turn(piece, width);
+  if (piece.stock && isElevationModule(piece.kind)) return elevation(piece, width);
   if (piece.kind === 'verticalHairpin') return verticalHairpin(Math.sign(piece.angle) || 1);
   if (piece.kind === 'doubleLoop') return nestedLoop(piece.length);
   if (piece.kind === 'taperLoop') return taper(piece);

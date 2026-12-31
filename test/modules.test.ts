@@ -121,9 +121,9 @@ it('generates both types of serpentine from banked modules on a closed track', a
   expect([...found].sort()).toEqual(['bank180', 'bank90']);
 }, 15000);
 
-it('builds the 30 editor modules with one to four parallel rails', async () => {
+it('builds the 38 editor modules with one to four parallel rails', async () => {
   const { editorPalette } = await import('../src/track');
-  expect(new Set(editorPalette).size).toBe(30);
+  expect(new Set(editorPalette).size).toBe(38);
   for (const kind of editorPalette) for (const lanes of [1, 2, 3, 4]) {
     if (kind === 'shuffle' && lanes === 1) continue;
     const net = compileLayout({ name: kind, lanes, pieces: [stockPiece(kind)] });
