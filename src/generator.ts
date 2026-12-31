@@ -1,8 +1,10 @@
+import { diagonalRoute } from './diagonal-route';
+import { safeBoost } from './boost-safety';
 import { centerBoard, fitsBoard } from './board';
 import { isDriveable } from './dynamics';
 import { compileLayout, type Network } from './network';
 import { CORNER_CUT, splitStockTurn, stockPiece, straightUnits, turnKinds } from './stock';
-import { kinds, MAX_PIECES, MIN_PIECES, palette, type Kind, type Layout, type Piece } from './track';
+import { kinds, MAX_PIECES, MIN_PIECES, generatorPalette, palette, type Kind, type Layout, type Piece } from './track';
 
 export type Generated = { layout: Layout; network: Network };
 type Point = [number, number];
@@ -13,8 +15,14 @@ const SIDE = 400;
 const CUTS = CORNER_CUT * 2;
 const grades: Partial<Record<Kind, number>> = {
   bridge: 2, tunnel: 2, boost: 3, wave: 3, chicane: 4, vertical: 4, jump: 5,
-  spiral: 5, loop: 6, asyncLoop: 7, doubleLoop: 8, barrel: 8,
+  spiral: 5, loop: 6, asyncLoop: 7, doubleLoop: 8, barrel: 8, taperLoop: 9, mergeTaper: 10, wovenLoop: 9, swapJump: 8,
 };
+
+export function trackSeed(value: string) {
+  let hash = 2166136261;
+  for (const byte of new TextEncoder().encode(value.trim())) hash = Math.imul(hash ^ byte, 16777619);
+  return hash >>> 0;
+}
 
 function makeRandom(seed: number) {
   let value = seed >>> 0;
@@ -267,7 +275,7 @@ function decorate(plan: Slot[], choices: Kind[], level: number, random: () => nu
   });
 }
 
-function reserve(plan: Slot[], required: ReadonlySet<Kind>, attempt: number) {
+function reserve(plan: Slot[], required: ReadonlySet<Kind>, attempt: number, lanes: number) {
   const slots = plan.slice();
   for (const kind of turnKinds) {
     if (!required.has(kind) || slots.some(slot => 'piece' in slot && slot.piece.kind === kind)) continue;
@@ -278,7 +286,11 @@ function reserve(plan: Slot[], required: ReadonlySet<Kind>, attempt: number) {
     const { i, slot } = replacements[attempt % replacements.length];
     if ('piece' in slot) slots[i] = { piece: stockPiece(kind, Math.sign(slot.piece.angle)) };
   }
-  const missing = [...required].filter(kind => !slots.some(slot => 'piece' in slot && slot.piece.kind === kind))
+  const missing = [...required].flatMap(kind => {
+    const target = kind === 'swapJump' && lanes > 1 ? 2 : kind === 'wovenLoop' ? lanes : 1;
+    const available = slots.filter(slot => 'piece' in slot && slot.piece.kind === kind).length;
+    return Array<Kind>(Math.max(0, target - available)).fill(kind);
+  })
     .sort((a, b) => (straightUnits[b] ?? 0) - (straightUnits[a] ?? 0));
   for (const [n, kind] of missing.entries()) {
     const span = straightUnits[kind];
@@ -300,22 +312,34 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
   const required = new Set(selection);
   if (required.has('shuffle') && lanes === 1) throw new Error('Для детали «Перемешивание» нужны две дорожки или больше.');
   if (required.size > count) throw new Error('Увеличьте число элементов, чтобы поместились все выбранные детали.');
-  const potential = palette.filter(kind => straightUnits[kind] && kind !== 'start' && kind !== 'shuffle'
+  const potential = (legacyShuffle ? palette : generatorPalette).filter(kind => straightUnits[kind] && kind !== 'start' && kind !== 'shuffle'
     && ((grades[kind] ?? 1) <= level || required.has(kind)));
   // Reject unsafe modules individually, then check the same physics over the assembled lanes.
   const safe = potential.filter(kind => {
     const piece = stockPiece(kind);
-    const net = compileLayout({ name: kinds[kind], pieces: [piece], lanes }, true);
+    const net = compileLayout({ name: kinds[kind], pieces: [piece], lanes }, true, legacyShuffle);
     return !net.problems.size && net.courses.every(rail => isDriveable(rail.points, magnet, true));
   });
   const unsafe = potential.filter(kind => required.has(kind) && !safe.includes(kind));
   if (unsafe.length) throw new Error('При текущем сцеплении или ширине не подходят детали: ' + unsafe.map(kind => kinds[kind]).join(', ') + '.');
-  const choices = safe.filter(kind => (grades[kind] ?? 1) <= level);
+  const choices = safe.filter(kind => (grades[kind] ?? 1) <= level && kind !== 'wovenLoop' && kind !== 'swapJump');
   const quantum = safe.map(k => straightUnits[k]!).reduce(gcd);
   let reason = '';
   for (let attempt = 0; attempt < 30; attempt++) {
     yield attempt + 1;
     const random = makeRandom(seed + attempt * 4099);
+    if (!legacyShuffle && !required.size && level >= 5 && count >= 24 && count <= 1000 && attempt < 4) {
+      const randomRoute = seed + attempt * 4099;
+      const routes = [diagonalRoute(count, level, lanes, makeRandom(randomRoute))];
+      if (level >= 7 && count >= 42 && count <= 200) routes.unshift(diagonalRoute(count, level, lanes, makeRandom(randomRoute), true));
+      for (const diagonal of routes) {
+        if (!diagonal) continue;
+        const layout: Layout = { name: 'Трасса ' + count + ' × ' + level, pieces: diagonal, lanes };
+        const network = compileLayout(layout);
+        layout.board = centerBoard(network);
+        if (network.closed && fitsBoard(network, layout.board) && network.courses.every(route => isDriveable(route.points, magnet, true))) return { layout, network };
+      }
+    }
     const entry: Piece[] = [];
     if (!legacyShuffle && lanes > 1) entry.push(stockPiece('shuffle'));
     if (required.has('start') || (count >= 12 ? attempt % 7 < 5 : lanes === 1 && attempt % 3 === 0)) entry.push(stockPiece('start'));
@@ -343,7 +367,7 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
     required.has('hairpin') || level >= 6, features, safe.includes('straight') ? (woven ? [stockPiece('straight'), stockPiece('straight')] : [stockPiece('straight')])
       : safe.includes('long') ? [stockPiece('long')]
       : safe.includes('short') ? Array.from({ length: 8 }, () => stockPiece('short')) : [], woven?.crossings ?? []);
-    const mandatory = plan && reserve(plan, required, attempt);
+    const mandatory = plan && reserve(plan, required, attempt, lanes);
     if (!mandatory) continue;
     const decorated = woven && attempt < 10 ? decorate(mandatory, choices, level, random) : mandatory;
     let pieces = fill(decorated, count, choices, level, random)
@@ -369,6 +393,19 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
     if (!fitsBoard(network, layout.board)) { reason = 'Маршрут вышел за границы площадки.'; continue; }
     if (!network.courses.every(rail => isDriveable(rail.points, magnet, true))) {
       reason = 'Для одной из дорожек нет безопасного темпа.'; continue;
+    }
+    if (!legacyShuffle) {
+      const open = pieces.map((piece, index) => piece.kind === 'straight' ? index : -1).filter(index => index >= 0);
+      for (const [index, piece] of pieces.entries()) {
+        if (piece.kind !== 'boost' || safeBoost(network, index, magnet)) continue;
+        const replacement = open.findIndex(position => safeBoost(network, position, magnet));
+        pieces[index] = stockPiece('straight');
+        if (replacement >= 0) pieces[open.splice(replacement, 1)[0]] = piece;
+      }
+      if ([...required].some(kind => !pieces.some(piece => piece.kind === kind))) {
+        reason = 'Не найден безопасный участок для ускорителя.';
+        continue;
+      }
     }
     return { layout, network };
   }

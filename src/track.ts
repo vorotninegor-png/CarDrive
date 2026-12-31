@@ -1,5 +1,6 @@
 
 import { CubicBezierCurve3, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
+import type { WorldSettings, Decoration } from './world-layout';
 import { moduleShape } from './track-shapes';
 
 export const MIN_PIECES = 8;
@@ -12,7 +13,7 @@ export const kinds = {
   boost: 'Ускоритель', tunnel: 'Тоннель', bank: 'Наклонный вираж',
   flat45: 'Плоский поворот 45°', flat90: 'Плоский поворот 90°', flat135: 'Плоский поворот 135°', flat180: 'Плоский поворот 180°',
   bank45: 'Наклонный поворот 45°', bank90: 'Наклонный поворот 90°', bank135: 'Наклонный поворот 135°', bank180: 'Наклонный поворот 180°',
-  verticalHairpin: 'Вертикальная шпилька', taperLoop: 'Сужающаяся боковая спираль',
+  verticalHairpin: 'Вертикальная шпилька', taperLoop: 'Сужающаяся боковая спираль', swapJump: 'Трамплин с перемешиванием', wovenLoop: 'Асинхронная петля с перемешиванием', mergeTaper: 'Спираль с объединением и внутренней бочкой',
   climb: 'Подъём', descent: 'Спуск', join: 'Замыкание',
 } as const;
 export type Kind = keyof typeof kinds;
@@ -29,9 +30,10 @@ export interface Piece {
   bank?: number;
   radius?: number;
 }
-export interface Layout { name: string; pieces: Piece[]; lanes?: number; board?: [number, number] }
+export interface Layout { name: string; pieces: Piece[]; lanes?: number; board?: [number, number]; world?: WorldSettings; decorations?: Decoration[] }
 export const palette = (Object.keys(kinds) as Kind[]).slice(0, 20);
-export const editorPalette = [...palette, 'flat45', 'flat90', 'flat135', 'flat180', 'bank45', 'bank90', 'bank135', 'bank180', 'verticalHairpin', 'taperLoop'] as const;
+export const generatorPalette: Kind[] = [...palette, 'swapJump', 'wovenLoop', 'taperLoop', 'mergeTaper'];
+export const editorPalette = [...palette, 'flat45', 'flat90', 'flat135', 'flat180', 'bank45', 'bank90', 'bank135', 'bank180', 'verticalHairpin', 'taperLoop', 'swapJump', 'wovenLoop', 'mergeTaper'] as const;
 export const defaultPiece = (kind: Kind): Piece => ({
   kind,
   length: ({ short: 5, straight: 10, long: 24, jump: 24, bridge: 38, spiral: 39, shuffle: 54,
@@ -40,7 +42,7 @@ export const defaultPiece = (kind: Kind): Piece => ({
 });
 type Frame = { position: Vector3; forward: Vector3; up: Vector3 };
 type Raw = Frame & { piece: number; t: number };
-export type TrackPoint = Raw & { s: number; right: Vector3; curvature: Vector3; airborne: boolean; boost?: number; lane?: number; guided?: boolean };
+export type TrackPoint = Raw & { s: number; right: Vector3; curvature: Vector3; airborne: boolean; boost?: number; lane?: number; guided?: boolean; gap?: boolean; merged?: boolean; mergeZone?: boolean };
 export interface Course {
   points: TrackPoint[];
   length: number;
@@ -289,8 +291,9 @@ export function compile(pieces: Piece[], inspect = true, width = 1, legacy = fal
     const span = Math.max(.001, point.position.distanceTo(before.position) + point.position.distanceTo(after.position));
     const curvature = after.forward.clone().sub(before.forward).divideScalar(span);
     return { ...point, s: length, curvature, right: new Vector3().crossVectors(point.up, point.forward).normalize(),
-      boost: pieces[point.piece].kind === 'boost' ? 4.5 * Math.sin(Math.PI * point.t) ** 2 : 0,
-      guided: !legacy && ['loop', 'asyncLoop', 'doubleLoop', 'taperLoop'].includes(pieces[point.piece].kind),
+      boost: legacy && pieces[point.piece].kind === 'boost' ? 4.5 * Math.sin(Math.PI * point.t) ** 2 : 0,
+      gap: !legacy && pieces[point.piece].kind === 'swapJump' && point.t >= .30 && point.t < .70,
+      guided: !legacy && ['loop', 'asyncLoop', 'doubleLoop', 'taperLoop', 'swapJump', 'wovenLoop', 'mergeTaper'].includes(pieces[point.piece].kind),
       airborne: (legacy || !pieces[point.piece].stock) && pieces[point.piece].kind === 'jump' && point.t > .36 && point.t < .48 };
   });
   // Bank the final road frames without feeding the roll back into socket placement.

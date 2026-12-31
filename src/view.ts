@@ -8,6 +8,8 @@ import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { worldView } from './world-view';
+import type { BoostPads } from './boost-pads';
 import { BOARD_SIZE } from './board';
 import { DECK_DEPTH, ROAD_HALF_WIDTH, tableSurface, trackSupports } from './supports';
 import { pointIndex } from './driver';
@@ -86,6 +88,9 @@ export function view(host: HTMLElement) {
   scene.background = new Color(0x73716f);
   const mist = new FogExp2(0x73716f, .002);
   scene.fog = mist;
+  const world = worldView();
+  scene.add(world.root);
+  const ambience = new Color();
   const grid = new GridHelper(BOARD_SIZE, 42, 0xa49e9a, 0xbdb6af);
   grid.position.y = -.67;
   scene.add(grid);
@@ -203,6 +208,7 @@ export function view(host: HTMLElement) {
     }
     let instance = 0;
     for (let i = chunk.from; i < chunk.to; i += stride) {
+      if (course.points[i].gap) continue;
       const kind = layout.pieces[course.points[i].piece].kind;
       if (kind === 'tunnel') {
         const a = course.points[i], b = course.points[Math.min(i + stride, chunk.to)];
@@ -236,6 +242,7 @@ export function view(host: HTMLElement) {
       for (const [lane, route] of network.courses.entries()) {
         const a = route.points[i];
         const b = route.points[Math.min(i + stride, chunk.to)];
+        if (lane && a.merged && b.merged) continue;
         if (!flat) {
           strip(a, b, 0, ROAD_HALF_WIDTH * 2, -.014, surfaces);
           const invalid = network.problems.has(a.piece);
@@ -245,7 +252,7 @@ export function view(host: HTMLElement) {
         if (detailed) strip(a, b, 0, .064, -.005, slot);
         for (const side of [-.09, .09]) strip(a, b, side, detailed ? .042 : .063, .003, guides);
         if (!flat) for (const side of [-1, 1]) {
-          if (kind !== 'shuffle' && lane !== (side < 0 ? 0 : network.count - 1)) continue;
+          if (!a.merged && kind !== 'shuffle' && lane !== (side < 0 ? 0 : network.count - 1)) continue;
           const first = fascia.positions.length / 3;
           for (const point of [a, b]) for (const height of [-DECK_DEPTH, -.02]) {
             previous.copy(point.position).addScaledVector(point.right, side * ROAD_HALF_WIDTH).addScaledVector(point.up, height);
@@ -332,7 +339,83 @@ export function view(host: HTMLElement) {
     return group;
   }
 
+  const gantry = new Group();
+  const gantryMetal = new MeshStandardMaterial({ color: 0x33404a, roughness: .7 });
+  const lampMaterials = [0xff373f, 0xffc33e, 0x6bfd63].map(color => new MeshBasicMaterial({ color }));
+  const plaque = document.createElement('canvas');
+  plaque.width = 224;
+  plaque.height = 64;
+  const plaqueInk = plaque.getContext('2d')!;
+  const plaqueTexture = new CanvasTexture(plaque);
+  plaqueTexture.colorSpace = SRGBColorSpace;
+  function beam(material: MeshBasicMaterial | MeshStandardMaterial, x: number, y: number, z: number, w: number, h: number, d: number) {
+    const mesh = new Mesh(deck, material);
+    mesh.position.set(x, y, z);
+    mesh.scale.set(w, h, d);
+    gantry.add(mesh);
+    return mesh;
+  }
+  const leftPost = beam(gantryMetal, 0, 1.6, 0, .28, 3.2, .30);
+  const rightPost = beam(gantryMetal, 0, 1.6, 0, .28, 3.2, .30);
+  const crossbar = beam(gantryMetal, 0, 3.2, 0, 1, .41, .32);
+  beam(new MeshBasicMaterial({ map: plaqueTexture }), 0, 3.57, -.10, 2.45, .70, .31);
+  lampMaterials.forEach((lamp, index) => beam(lamp, (index - 1) * .55, 3.18, -.19, .23, .23, .10));
+  gantry.visible = false;
+  scene.add(gantry);
+  let gantryKey = '';
+  function startSignal(phase?: 'red' | 'amber' | 'green', place?: number) {
+    gantry.visible = !!phase && !!course?.points.length;
+    const state = String(phase) + ':' + (place ?? '');
+    if (!phase || gantryKey === state) return;
+    gantryKey = state;
+    const active = ['red', 'amber', 'green'].indexOf(phase);
+    for (const [index, lamp] of lampMaterials.entries()) lamp.color.setHex(index === active ? [0xff373f, 0xffc33e, 0x6bfd63][index] : 0x252730);
+    plaqueInk.fillStyle = '#172332';
+    plaqueInk.fillRect(0, 0, plaque.width, plaque.height);
+    plaqueInk.fillStyle = '#f2fbdf';
+    plaqueInk.textAlign = 'center';
+    plaqueInk.font = 'bold 34px sans-serif';
+    plaqueInk.fillText(place ? String(place) + '-е место' : 'CARDRIVE', 112, 44);
+    plaqueTexture.needsUpdate = true;
+  }
+
+  let worldEffects = true;
+  let padMesh: InstancedMesh | undefined;
+  let activePads: BoostPads | undefined;
+  let padRevision = -1;
+  const padMaterial = new MeshBasicMaterial();
+
+  function showBoosts(boosts?: BoostPads) {
+    if (activePads !== boosts) {
+      if (padMesh) { padMesh.removeFromParent(); padMesh.dispose(); }
+      activePads = boosts;
+      padMesh = undefined;
+      padRevision = -1;
+      if (boosts?.pads.length) {
+        padMesh = new InstancedMesh(deck, padMaterial, boosts.pads.length);
+        padMesh.frustumCulled = false;
+        scene.add(padMesh);
+      }
+    }
+    if (!padMesh || !boosts || padRevision === boosts.revision) return;
+    padRevision = boosts.revision;
+    for (const [index, pad] of boosts.pads.entries()) {
+      const course = network.courses[pad.lane];
+      const point = course?.points[course.offsets[pad.piece] + 1];
+      if (!point) continue;
+      pivot.position.copy(point.position).addScaledVector(point.up, .029);
+      pivot.quaternion.setFromRotationMatrix(basis.makeBasis(point.right, point.up, point.forward));
+      pivot.scale.set(1.38, .025, 2.2);
+      pivot.updateMatrix();
+      padMesh.setMatrixAt(index, pivot.matrix);
+      padMesh.setColorAt(index, tint.setHex(pad.blue ? 0x379bff : 0x94ff59));
+    }
+    padMesh.instanceMatrix.needsUpdate = true;
+    if (padMesh.instanceColor) padMesh.instanceColor.needsUpdate = true;
+  }
   function replace(nextNetwork: Network, nextLayout: Layout) {
+    showBoosts();
+
     for (const chunk of chunks) {
       dispose(chunk.low);
       if (chunk.high) dispose(chunk.high);
@@ -340,11 +423,25 @@ export function view(host: HTMLElement) {
     network = nextNetwork;
     course = nextNetwork.base;
     layout = nextLayout;
+    startSignal();
+    const start = course.points[0];
+    if (start) {
+      const postOffset = network.count * LANE_SPACE / 2 + .75;
+      leftPost.position.x = -postOffset;
+      rightPost.position.x = postOffset;
+      crossbar.scale.x = 2 * postOffset + .35;
+      gantry.position.copy(start.position).addScaledVector(start.forward, 3);
+      gantry.quaternion.setFromRotationMatrix(basis.makeBasis(start.right, start.up, start.forward));
+    }
     const kinds = layout.pieces.map(piece => piece.kind);
     const floor = layout.board ? tableSurface(network, kinds) : -.67;
     grid.position.set(layout.board?.[0] ?? 0, floor + .035, layout.board?.[1] ?? 0);
     surface.position.set(grid.position.x, floor - .75, grid.position.z);
     supports = trackSupports(network, kinds, floor, Boolean(layout.board));
+    const environment = world.replace(network, layout, floor);
+    surface.material.color.setHex(environment.floorColor);
+    grid.visible = !environment.hasWorld;
+    mist.density = layout.world?.weather === 'fog' ? .016 : .003;
     surface.visible = !!layout.board;
     contact.geometry.dispose();
     contact.geometry = new BufferGeometry();
@@ -434,6 +531,14 @@ export function view(host: HTMLElement) {
   let lastOrbitDistance = Infinity;
   function frame(driver: VisualDriver, dt: number, braking: boolean, rivals: VisualDriver[] = []) {
     if (!course) return;
+    const time = world.frame(camera.position, dt, layout, overview, worldEffects);
+    const sunlight = layout.world?.time === 'cycle' ? .5 + .5 * Math.cos(time / 24)
+      : layout.world?.time === 'night' ? .09 : layout.world?.time === 'sunset' ? .53 : 1;
+    key.intensity = .32 + 2.08 * sunlight;
+    ambience.setHex(0x121e3a).lerp(tint.setHex(layout.world?.time === 'sunset' ? 0xb88b7b : 0x73716f), sunlight);
+    (scene.background as Color).copy(ambience);
+    mist.color.copy(ambience);
+    mist.density = worldEffects && layout.world?.weather === 'fog' ? .016 : .003;
     if (automatic && scale === null && dt > 0) {
       frameAverage += (dt - frameAverage) * .045;
       if (++qualityFrames >= 105) {
@@ -560,7 +665,7 @@ export function view(host: HTMLElement) {
     ghost.geometry.setFromPoints(points);
     ghost.geometry.computeBoundingSphere();
   }
-  return { replace, focus, setMode, frame, pick, preview, element: renderer.domElement,
+  return { replace, focus, setMode, setWorldEffects: (enabled: boolean) => { worldEffects = enabled; }, showBoosts, startSignal, frame, pick, preview, element: renderer.domElement,
     quality(mode: 'auto' | 'high' | 'fast', resolution: number | null) {
       automatic = mode === 'auto';
       detail = mode === 'high' || automatic && !mobile;

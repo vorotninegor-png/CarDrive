@@ -1,16 +1,17 @@
 
+import { decorNames, parseWorld, type Decoration } from './world-layout';
 import { MAX_PIECES, kinds, type Layout, type Piece, type Kind } from './track';
 
 export interface SavedTrack { id: string; date: number; layout: Layout }
 type PackedPiece = [Kind, number, number, number, number[][]?, number?, number?, number?, boolean?, Piece['spline']?, true?];
-type PackedTrack = [string, number, string, PackedPiece[], number?, Layout['board']?];
+type PackedTrack = [string, number, string, PackedPiece[], number?, Layout['board']?, Layout['world']?, Decoration[]?];
 const PREFIX = 'cardrive.rails.v2.';
 const pack = (tracks: SavedTrack[]) => JSON.stringify(tracks.map(({ id, date, layout }) =>
-  [id, date, layout.name, layout.pieces.map(p => [p.kind, p.length, p.angle, p.rotation, p.controls, p.rise, p.radius, p.bank, p.localControls, p.spline, p.stock]), layout.lanes, layout.board]));
+  [id, date, layout.name, layout.pieces.map(p => [p.kind, p.length, p.angle, p.rotation, p.controls, p.rise, p.radius, p.bank, p.localControls, p.spline, p.stock]), layout.lanes, layout.board, layout.world, layout.decorations]));
 function read(key: string): SavedTrack[] {
   try {
-    return (JSON.parse(localStorage.getItem(PREFIX + key) ?? '[]') as PackedTrack[]).map(([id, date, name, pieces, lanes, board]) => ({
-      id, date, layout: { name, lanes: lanes ?? 1, board: board ?? undefined, pieces: pieces.map(([kind, length, angle, rotation, controls, rise, radius, bank, localControls, spline, stock]) => ({
+    return (JSON.parse(localStorage.getItem(PREFIX + key) ?? '[]') as PackedTrack[]).map(([id, date, name, pieces, lanes, board, world, decorations]) => ({
+      id, date, layout: { name, lanes: lanes ?? 1, board: board ?? undefined, world: world ?? undefined, decorations: decorations ?? undefined, pieces: pieces.map(([kind, length, angle, rotation, controls, rise, radius, bank, localControls, spline, stock]) => ({
         kind, length, angle, rotation, controls: controls ?? undefined, rise: rise ?? undefined,
         radius: radius ?? undefined, bank: bank ?? undefined, localControls: localControls || undefined, spline: spline ?? undefined, stock: stock === true || undefined,
       })) },
@@ -49,7 +50,7 @@ export function exportLayout(layout: Layout) {
   window.setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
 export function parseLayout(text: string): Layout {
-  const value = JSON.parse(text) as { name?: unknown; pieces?: unknown; format?: unknown; lanes?: unknown; board?: unknown };
+  const value = JSON.parse(text) as { name?: unknown; pieces?: unknown; format?: unknown; lanes?: unknown; board?: unknown; world?: unknown; decorations?: unknown };
   if (value.format !== 'cardrive-track-1' || typeof value.name !== 'string' || !Array.isArray(value.pieces)
       || value.pieces.length > MAX_PIECES + 3) throw new Error('Неизвестный формат трассы.');
   const pieces: Piece[] = value.pieces.map(p => {
@@ -83,7 +84,11 @@ export function parseLayout(text: string): Layout {
   if (board !== undefined && (!Array.isArray(board) || board.length !== 2 || !board.every(n => typeof n === 'number' && Number.isFinite(n)))) {
     throw new Error('Недопустимое положение площадки.');
   }
-  return { name: value.name.slice(0, 80), pieces, lanes, board: board as Layout['board'] };
+  const decorations = Array.isArray(value.decorations) ? value.decorations.slice(0, 300).filter(part =>
+    part && Object.hasOwn(decorNames, part.kind) && [part.x, part.z, part.angle, part.scale].every(Number.isFinite)
+    && Math.abs(part.x) < 4000 && Math.abs(part.z) < 4000 && part.scale >= .2 && part.scale <= 4) as Decoration[] : undefined;
+  return { name: value.name.slice(0, 80), pieces, lanes, board: board as Layout['board'],
+    world: parseWorld(value.world), decorations };
 }
 export function forget(id: string) {
   localStorage.setItem(PREFIX + 'saved', pack(saved().filter(item => item.id !== id)));

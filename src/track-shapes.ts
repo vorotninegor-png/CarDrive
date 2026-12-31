@@ -1,4 +1,4 @@
-import { Vector3 } from 'three';
+import { CatmullRomCurve3, Vector3 } from 'three';
 import type { Kind, Piece } from './track';
 
 export const turnModules = {
@@ -117,9 +117,32 @@ function taper(piece: Piece) {
   });
 }
 
+function mergeTaper(piece: Piece): Sample[] {
+  const sign = Math.sign(piece.angle) || 1;
+  const outer = taper({ ...piece, length: 184 });
+  const vectors = (rows: number[][]) => rows.map(([x, y, z]) => new Vector3(x * sign, y, z));
+  // Return outside the coil, then enter its centre from beyond the large ring.
+  const approach = new CatmullRomCurve3(vectors([[0, 0, 184], [0, 0, 205], [26, 5, 235], [59, 9, 215],
+    [63, 24, 155], [63, 33, 79], [58, 34, -22], [28, 33, -58], [3, 32, -40], [0, 32, -16]]));
+  const bypass = samplePath(759, t => approach.getPoint(t), t => {
+    const tangent = approach.getTangent(t);
+    const bank = sign * Math.PI / 3 * Math.sin(Math.PI * t) ** 2;
+    return new Vector3(0, 1, 0).applyAxisAngle(tangent, bank);
+  });
+  const inside = new CatmullRomCurve3(vectors([[0, 32, -16], [0, 32, 0], [3, 30, 34], [9, 25, 68], [11, 20, 98],
+    [7, 17, 127], [3, 10, 161], [0, 8, 184], [0, 5, 205], [0, 0, 234], [0, 0, 244]]));
+  const barrel = samplePath(520, t => inside.getPoint(t), t => {
+    const tangent = inside.getTangent(t);
+    const rotation = sign * TAU * smooth(Math.max(0, Math.min(1, (t - .12) / .64)));
+    return new Vector3(0, 1, 0).applyAxisAngle(tangent, rotation);
+  });
+  return [...outer, ...bypass.slice(1), ...barrel.slice(1)];
+}
+
 export function moduleShape(piece: Piece, width: number): Sample[] | undefined {
   if (isTurnModule(piece.kind)) return turn(piece, width);
   if (piece.kind === 'verticalHairpin') return verticalHairpin();
   if (piece.kind === 'doubleLoop') return nestedLoop(piece.length);
   if (piece.kind === 'taperLoop') return taper(piece);
+  if (piece.kind === 'mergeTaper') return mergeTaper(piece);
 }

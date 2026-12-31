@@ -8,6 +8,8 @@ interface Span {
   half: [number, number, number];
   rail: number;
   piece: number;
+  mergeZone: boolean;
+  t: number;
   from: number;
   to: number;
 }
@@ -30,16 +32,18 @@ function overlap(a: Span, b: Span) {
   return true;
 }
 
-export function conflicts(courses: Course[], shift: number, closed: boolean, pieces: Piece[] = [], flatShuffle = false) {
+export function conflicts(courses: Course[], shift: number | readonly number[], closed: boolean, pieces: Piece[] = [], flatShuffle = false) {
   const grid = new Map<number, Span[]>();
   const problems = new Set<number>();
   const key = (x: number, y: number, z: number) => (x * 65536 + z) * 8192 + y;
+  const next = (rail: number) => typeof shift === 'number' ? (rail + shift) % courses.length : shift[rail];
   function neighbours(a: Span, b: Span) {
     if (a.rail === b.rail && Math.max(a.from - b.to, b.from - a.to) < 2.5) return true;
+    if (a.rail !== b.rail && a.piece === b.piece && a.mergeZone && b.mergeZone && Math.abs(a.t - b.t) < .024) return true;
     if (flatShuffle && a.rail !== b.rail && a.piece === b.piece && pieces[a.piece]?.kind === 'shuffle') return true;
     if (!closed) return false;
-    return courses[a.rail].length - a.to + b.from < 2.5 && (a.rail + shift) % courses.length === b.rail
-      || courses[b.rail].length - b.to + a.from < 2.5 && (b.rail + shift) % courses.length === a.rail;
+    return courses[a.rail].length - a.to + b.from < 2.5 && next(a.rail) === b.rail
+      || courses[b.rail].length - b.to + a.from < 2.5 && next(b.rail) === a.rail;
   }
   for (const [rail, route] of courses.entries()) {
     for (let i = 0; i + 1 < route.points.length;) {
@@ -56,7 +60,7 @@ export function conflicts(courses: Course[], shift: number, closed: boolean, pie
       const up = forward.clone().cross(across).normalize();
       const covered = pieces[a.piece]?.kind === 'tunnel';
       const span: Span = { position: a.position.clone().lerp(b.position, .5).addScaledVector(up, covered ? .754 : .31),
-        axes: [across, up, forward], half: [.817, covered ? .87 : .445, size / 2 + .025], rail, piece: a.piece, from: a.s, to: b.s };
+        axes: [across, up, forward], half: [.817, covered ? .87 : .445, size / 2 + .025], rail, piece: a.piece, mergeZone: !!a.mergeZone, t: a.t, from: a.s, to: b.s };
       const p = span.position;
       const x = Math.floor(p.x / CELL), y = Math.floor(p.y / CELL), z = Math.floor(p.z / CELL);
       for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) for (let w = -1; w <= 1; w++) {

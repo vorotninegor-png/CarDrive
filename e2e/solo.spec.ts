@@ -22,6 +22,12 @@ test('finishes a two-lane solo race against a bot with the mini-map enabled', as
   await expect(page.locator('#race-map')).toBeVisible();
   await expect(page.locator('#laps')).toHaveText('1 / 2');
   const firstLane = await page.locator('#lane').textContent();
+  await page.keyboard.down('w');
+  await expect(page.locator('#race-banner')).toHaveText('Красный');
+  await expect(page.locator('#speed')).toHaveText('0');
+  await expect(page.locator('#race-banner')).toHaveText('Жёлтый');
+  await expect(page.locator('#speed')).toHaveText('0');
+  await page.keyboard.up('w');
   await page.evaluate(() => {
     const send = (type: 'keydown' | 'keyup', code: string) =>
       window.dispatchEvent(new KeyboardEvent(type, { code, cancelable: true }));

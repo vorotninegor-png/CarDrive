@@ -1,13 +1,16 @@
 
+import { worldAudio } from './world-audio';
+import { clearance as decorClearance, decorNames, defaults, parseWorld, randomWorld, themes, type Decoration } from './world-layout';
 import { isTurnModule } from './track-shapes';
-import { autoClose, kinds, palette, editorPalette, MAX_PIECES, type Layout, type Piece } from './track';
-import { buildTrack, planTracks } from './generator';
+import { autoClose, kinds, generatorPalette, editorPalette, MAX_PIECES, type Layout, type Piece } from './track';
+import { buildTrack, planTracks, trackSeed } from './generator';
 import { centerBoard, fitsBoard } from './board';
 import { stockPiece, closeStockStraights } from './stock';
 import { compileLayout, type Network } from './network';
 import { RoadCollision } from './road-collision';
 import { botController, botDifficulty, drivingPlans, playerTelemetry, raceProgress, startLanes } from './opponent';
-import { crossingContacts } from './crossing';
+import { boostPads, type BoostPads } from './boost-pads';
+import { vehicleContacts } from './vehicle-contacts';
 import { raceMap } from './race-map';
 import { adhesion, margin, isDriveable, riskBand, riskChances } from './dynamics';
 import { Driver, pointIndex } from './driver';
@@ -112,22 +115,25 @@ function start() {
   let layout = lastTrack ? migrateTrack(lastTrack) : buildTrack(222, 8, 4, 50, 16418, ['bridge', 'chicane', 'spiral', 'asyncLoop']).layout;
   let course = compileLayout(layout);
   let collision: RoadCollision | undefined;
-  let driver = new Driver(course.courses, bestLap(layout), +magnet.value, course.count, 0, course.shift);
+  let driver = new Driver(course.courses, bestLap(layout), +magnet.value, course.count, 0, course.permutation);
   let rivals: Driver[] = [];
   let entrants: Driver[] = [];
   let controllers: ReturnType<typeof botController>[] = [];
   let telemetry: ReturnType<typeof playerTelemetry> | undefined;
-  let contact: ReturnType<typeof crossingContacts> | undefined;
+  let contact: ReturnType<typeof vehicleContacts> | undefined;
+  let boosts: BoostPads | undefined;
   let raceDifficulty = botDifficulty(botLevel.value);
   function prepareBots() {
     controllers = [];
     telemetry = undefined;
     if (!rivals.length) return;
-    const plans = drivingPlans(course.courses, driver.magnet, course.shift);
+    const plans = drivingPlans(course.courses, driver.magnet, course.permutation);
     controllers = rivals.map((_, index) => botController(plans, raceDifficulty, index));
     if (raceDifficulty === 'adaptive') telemetry = playerTelemetry(plans);
   }
   let launched = false;
+  let starting = false;
+  let startTime = 0;
   let resumable = false;
   let screen: Screen = 'menu';
   const navigation: Screen[] = [];
@@ -201,16 +207,19 @@ function start() {
     }
     const racing = screen === 'race' && course.closed && !lanActive;
     const grid = racing ? startLanes(course.count) : [0];
-    driver = new Driver(course.courses, bestLap(layout), +magnet.value, course.count, grid[0], course.shift, collision);
+    driver = new Driver(course.courses, bestLap(layout), +magnet.value, course.count, grid[0], course.permutation, collision);
     driver.autoRight = autoRight.checked;
-    launched = false;
+    launched = starting = false;
+    startTime = 0;
     const amount = Math.min(course.count - 1, +rivalCount.value || 0);
     rivals = racing ? grid.slice(1, amount + 1).map(lane =>
-      new Driver(course.courses, null, +magnet.value, course.count, lane, course.shift, collision)) : [];
+      new Driver(course.courses, null, +magnet.value, course.count, lane, course.permutation, collision)) : [];
     raceDifficulty = botDifficulty(botLevel.value);
     prepareBots();
     entrants = [driver, ...rivals];
-    contact = rivals.length && course.count > 1 ? crossingContacts(entrants, layout.pieces.length - 1) : undefined;
+    boosts = racing ? boostPads(layout) : undefined;
+    graphics.showBoosts(boosts);
+    contact = rivals.length ? vehicleContacts(entrants) : undefined;
     if (racing) {
       map.trace(course);
       map.update(driver, rivals);
@@ -238,6 +247,7 @@ function start() {
     });
   }
   function open(next: Screen, returning = false) {
+    ambient.set(layout.world, next === 'race' && !lanActive && audioToggle.checked && effectsToggle.checked);
     if (next === 'race' && !lanActive && trackIssue()) {
       open('editor');
       note(trackIssue());
@@ -250,6 +260,7 @@ function start() {
       graphics.replace(course, layout);
     }
     screen = next;
+    if (next !== 'race') { graphics.showBoosts(); graphics.startSignal(); }
     button('restart').textContent = lanActive ? 'В комнату' : 'Перезапуск';
     fullscreen.hidden = next !== 'race' || !document.fullscreenEnabled;
     find('race-map-panel').hidden = next !== 'race' || !!lanActive;
@@ -269,6 +280,7 @@ function start() {
   }
   function renderEditor() {
     trackName.value = layout.name;
+    refreshDecorList();
     lanes.value = String(course.count);
     button('undo').disabled = undo.length === 0;
     button('redo').disabled = redo.length === 0;
@@ -323,6 +335,83 @@ function start() {
     change(next, true, false, fit);
     renderEditor();
   }
+  const catalog = find<HTMLSelectElement>('decor-kind');
+  const decorList = find<HTMLSelectElement>('decor-list');
+  catalog.replaceChildren(...Object.entries(decorNames).map(([id, name]) => new Option(name, id)));
+  function refreshDecorList() {
+    const current = decorList.value;
+    decorList.replaceChildren(new Option('Выберите объект', ''), ...(layout.decorations ?? []).map((object, index) =>
+      new Option(decorNames[object.kind] + ' · ' + Math.round(object.x) + ', ' + Math.round(object.z), String(index))));
+    if (Array.from(decorList.options).some(option => option.value === current)) decorList.value = current;
+  }
+  function decorEntry(): Decoration | undefined {
+    const x = input('decor-x').valueAsNumber, z = input('decor-z').valueAsNumber;
+    const angle = input('decor-angle').valueAsNumber, scale = input('decor-scale').valueAsNumber;
+    if (![x, z, angle, scale].every(Number.isFinite) || Math.abs(x) > 4000 || Math.abs(z) > 4000 || scale < .2 || scale > 4) {
+      note('Проверьте координаты, поворот и масштаб.');
+      return;
+    }
+    return { kind: catalog.value as Decoration['kind'], x, z, angle: angle * Math.PI / 180, scale };
+  }
+  function selectedDecor() { return decorList.value === '' ? -1 : Number(decorList.value); }
+  decorList.onchange = () => {
+    const object = layout.decorations?.[selectedDecor()];
+    if (!object) return;
+    catalog.value = object.kind;
+    input('decor-x').value = String(Math.round(object.x * 10) / 10);
+    input('decor-z').value = String(Math.round(object.z * 10) / 10);
+    input('decor-angle').value = String(Math.round(object.angle * 180 / Math.PI));
+    input('decor-scale').value = String(Math.round(object.scale * 10) / 10);
+  };
+  function editDecor(items: Decoration[], index = -1) {
+    remember();
+    layout = { ...layout, decorations: items };
+    recordHistory();
+    graphics.replace(course, layout);
+    refreshDecorList();
+    decorList.value = index < 0 ? '' : String(index);
+    note();
+  }
+  function placeDecor(object: Decoration, index = -1) {
+    const all = [...layout.decorations ?? []];
+    if (index >= all.length || index < 0 && all.length >= 300) return;
+    if (!decorClearance(course)(object)) { note('Декорация пересекает трассу. Выберите другое место.'); return; }
+    if (index < 0) { all.push(object); index = all.length - 1; }
+    else all[index] = object;
+    editDecor(all, index);
+  }
+  button('decor-add').onclick = () => { const object = decorEntry(); if (object) placeDecor(object); };
+  button('decor-move').onclick = () => { const object = decorEntry(); if (object && selectedDecor() >= 0) placeDecor(object, selectedDecor()); };
+  button('decor-copy').onclick = () => {
+    const object = layout.decorations?.[selectedDecor()];
+    if (object) { const copy = { ...object, x: object.x + 5 * object.scale }; placeDecor(copy); decorList.onchange?.(new Event('change')); }
+  };
+  button('decor-delete').onclick = () => {
+    if (selectedDecor() >= 0 && layout.decorations) editDecor(layout.decorations.filter((_, index) => index !== selectedDecor()));
+  };
+  button('decor-clear').onclick = () => {
+    remember();
+    layout = { ...layout, world: layout.world && { ...layout.world, density: 0 }, decorations: [] };
+    recordHistory();
+    graphics.replace(course, layout);
+    refreshDecorList();
+    note('Декорации очищены.');
+  };
+  button('decor-fill').onclick = () => {
+    const origin = decorEntry(), radius = input('decor-area').valueAsNumber;
+    if (!origin || !Number.isFinite(radius) || radius < 5 || radius > 150) { note('Укажите радиус области от 5 до 150 м.'); return; }
+    const items = [...layout.decorations ?? []];
+    const start = items.length, free = decorClearance(course);
+    const rng = randomWorld((layout.world?.seed ?? layout.name) + origin.x + ',' + origin.z + ':' + radius + ':' + origin.kind);
+    for (let attempt = 0; attempt < 120 && items.length < Math.min(start + 24, 300); attempt++) {
+      const t = rng() * Math.PI * 2, distance = radius * Math.sqrt(rng());
+      const object = { ...origin, x: origin.x + Math.cos(t) * distance, z: origin.z + Math.sin(t) * distance, angle: t };
+      if (free(object) && items.every(other => Math.hypot(object.x - other.x, object.z - other.z) > 3 * (object.scale + other.scale))) items.push(object);
+    }
+    if (items.length > start) editDecor(items);
+    else note('В выбранной области нет свободного места для объекта.');
+  };
+
   function remember() {
     undo.push(layout);
     if (undo.length > 35) undo.shift();
@@ -553,7 +642,31 @@ function start() {
     cameraMode(modes[(modes.indexOf(camera) + 1) % modes.length]);
   }
   const pieceCount = input('piece-count');
+  const seedInput = input('track-seed');
+  seedInput.value = setting('trackSeed') ?? '';
   const generatorLanes = find<HTMLSelectElement>('generator-lanes');
+  const worldSelect = find<HTMLSelectElement>('world-theme');
+  worldSelect.replaceChildren(...Object.entries(themes).map(([id, title]) => new Option(title, id)));
+  const worldValues = { theme: worldSelect, seed: input('world-seed'), density: input('world-density'),
+    foliage: input('world-foliage'), terrain: input('world-terrain'),
+    time: find<HTMLSelectElement>('world-time'), weather: find<HTMLSelectElement>('world-weather'), quality: find<HTMLSelectElement>('world-quality') };
+  let savedWorld = defaults;
+  try { savedWorld = parseWorld(JSON.parse(setting('world') ?? 'null')) ?? defaults; } catch {}
+  for (const [key, element] of Object.entries(worldValues)) element.value = String(savedWorld[key as keyof typeof savedWorld]);
+  function worldSettings(fallback: string) {
+    const { density, foliage, terrain, theme, seed, time, weather, quality } = worldValues;
+    const values = parseWorld({ theme: theme.value, seed: seed.value.trim(), density: density.valueAsNumber, foliage: foliage.valueAsNumber,
+      terrain: terrain.valueAsNumber, time: time.value, weather: weather.value, quality: quality.value }) ?? defaults;
+    rememberSetting('world', JSON.stringify(values));
+    return { ...values, seed: values.seed || fallback };
+  }
+  button('apply-world').onclick = () => {
+    if (!course.closed) { note(trackIssue()); return; }
+    layout = { ...layout, world: worldSettings(layout.world?.seed || seedInput.value.trim() || layout.name) };
+    graphics.replace(course, layout);
+    recordHistory();
+    note('Окружение обновлено.');
+  };
   const savedDifficulty = Number(setting('difficulty') ?? difficulty.value);
   if (Number.isInteger(savedDifficulty) && savedDifficulty >= 1 && savedDifficulty <= 10) difficulty.value = String(savedDifficulty);
   const savedCount = Number(setting('pieceCount') ?? pieceCount.value);
@@ -563,7 +676,7 @@ function start() {
   pieceCount.onchange = () => { if (pieceCount.checkValidity()) rememberSetting('pieceCount', pieceCount.value); };
   generatorLanes.onchange = () => rememberSetting('generatorLanes', generatorLanes.value);
   const savedParts = new Set((setting('requiredParts') ?? '').split(','));
-  const checks = palette.map(kind => {
+  const checks = generatorPalette.map(kind => {
     const label = document.createElement('label');
     const check = document.createElement('input');
     check.type = 'checkbox';
@@ -602,7 +715,10 @@ function start() {
     spinner.hidden = false;
     try {
       const selectedKinds = checks.filter(({ check }) => check.checked).map(({ kind }) => kind);
-      const candidates = planTracks(size, level, laneCount, +magnet.value, Date.now(), selectedKinds);
+      const seed = seedInput.value.trim();
+      rememberSetting('trackSeed', seed);
+      const effectiveSeed = seed || String(Date.now());
+      const candidates = planTracks(size, level, laneCount, +magnet.value, trackSeed(effectiveSeed), selectedKinds);
       let result = candidates.next();
       while (!result.done) {
         status('Построение трассы · попытка ' + result.value);
@@ -612,7 +728,7 @@ function start() {
       const { layout: generated, network } = result.value;
       selected = -1;
       undo.length = redo.length = 0;
-      change(generated, true, true, network);
+      change({ ...generated, world: worldSettings(effectiveSeed) }, true, true, network);
       status(generated.pieces.length + ' элементов · сложность ' + level + ' · ' + network.count + ' дор. · замкнута'
         + (storageError ? ' · ' + storageError : ''));
     } catch (error) {
@@ -678,6 +794,30 @@ function start() {
     driver.autoRight = autoRight.checked;
     rememberSetting('autoRight', String(autoRight.checked));
   };
+  const effectsToggle = input('world-effects'), audioToggle = input('world-audio');
+  const ambient = worldAudio();
+  effectsToggle.checked = setting('worldEffects') !== 'false';
+  audioToggle.checked = setting('worldAudio') === 'true';
+  graphics.setWorldEffects(effectsToggle.checked);
+  effectsToggle.onchange = () => {
+    graphics.setWorldEffects(effectsToggle.checked);
+    rememberSetting('worldEffects', String(effectsToggle.checked));
+    ambient.set(layout.world, screen === 'race' && !lanActive && effectsToggle.checked && audioToggle.checked);
+  };
+  audioToggle.onchange = () => {
+    rememberSetting('worldAudio', String(audioToggle.checked));
+    if (audioToggle.checked) void ambient.unlock().catch(() => undefined);
+    else ambient.set(layout.world, false);
+  };
+  function resumeAmbient() {
+    if (screen !== 'race' || lanActive || !effectsToggle.checked || !audioToggle.checked) return;
+    void ambient.unlock().then(() => ambient.set(layout.world, screen === 'race' && !document.hidden)).catch(() => undefined);
+  }
+  window.addEventListener('pointerdown', resumeAmbient);
+  window.addEventListener('keydown', resumeAmbient);
+  document.addEventListener('visibilitychange', () => {
+    ambient.set(layout.world, !document.hidden && screen === 'race' && !lanActive && effectsToggle.checked && audioToggle.checked);
+  });
   const quality = find<HTMLSelectElement>('quality');
   const resolution = find<HTMLSelectElement>('resolution');
   const oldQuality = setting('quality');
@@ -794,6 +934,8 @@ function start() {
     const countdown = online && lan.race?.phase === 'countdown' ? Math.ceil(lan.race.countdown) : 0;
     find('race-banner').textContent = online && !lan.client.online ? 'Переподключение к хосту…'
       : countdown ? String(countdown) : online && online.place !== null ? 'Финиш · место ' + online.place
+      : !online && starting && !launched ? (startTime < 1 ? 'Красный' : 'Жёлтый')
+      : !online && launched && startTime < 2.2 ? 'Старт!'
       : driver.state === 'ready' ? (matchMedia('(pointer: coarse)').matches ? 'Удерживайте «Газ», чтобы начать' : 'W или ↑, чтобы начать') :
       driver.state === 'crashed' ? driver.reason + ' · R — вернуться на трассу' :
       driver.state === 'finished' ? (ahead ? 'Финиш · место ' + (ahead + 1) : rivals.length ? 'Победа!' : 'Заезд завершён') : '';
@@ -822,14 +964,15 @@ function start() {
           requestAnimationFrame(animate);
           return;
         }
-        if (gas && !launched) {
+        if (gas && !starting) starting = true;
+        if (starting) startTime += dt;
+        if (startTime >= 1.65 && !launched) {
           launched = true;
-          driver.state = 'driving';
-          for (const rival of rivals) rival.state = 'driving';
+          for (const car of entrants) car.state = 'driving';
         }
         budget += dt;
         while (budget >= 1 / 120) {
-          driver.step({ gas, brake }, 1 / 120);
+          if (launched) driver.step({ gas, brake }, 1 / 120);
           if (launched && rivals.length) {
             telemetry?.update(driver, brake, 1 / 120);
             rivals.forEach((rival, i) => {
@@ -841,16 +984,33 @@ function start() {
                 if (Math.abs(gap) < 30 && (!nearby || Math.abs(gap) < Math.abs(nearby))) nearby = gap;
               }
               const pressure = nearby ? (1 - Math.abs(nearby) / 30) * Math.sign(nearby) : 0;
-              rival.step(controllers[i](rival, 1 / 120, telemetry?.skill ?? .5, pressure), 1 / 120);
+              let controls = controllers[i](rival, 1 / 120, telemetry?.skill ?? .5, pressure);
+              const railPoint = rival.course.points[pointIndex(rival.course, rival.distance)];
+              if (railPoint.mergeZone && rival.state === 'driving') {
+                const queued = entrants.some(other => {
+                  if (other === rival || other.state !== 'driving' || other.righting > 0) return false;
+                  const ahead = other.course.points[pointIndex(other.course, other.distance)];
+                  if (ahead.piece !== railPoint.piece || !ahead.mergeZone || ahead.t <= railPoint.t) return false;
+                  const delta = ahead.position.clone().sub(railPoint.position);
+                  const gap = delta.dot(railPoint.forward);
+                  const closing = Math.max(0, rival.speed - other.speed);
+                  return gap > 0 && gap < 2.8 + closing * .45 + closing ** 2 / 22 && delta.lengthSq() - gap ** 2 < 2;
+                });
+                if (queued) controls = { gas: false, brake: true };
+              }
+              rival.step(controls, 1 / 120);
             });
-            contact?.(1 / 120);
+            contact?.();
           }
+          if (launched) boosts?.step(1 / 120, entrants);
           budget -= 1 / 120;
         }
         if (driver.best !== null && driver.best !== recordWritten) {
           recordWritten = driver.best;
           bestLap(layout, driver.best);
         }
+        const place = driver.state === 'finished' ? 1 + rivals.filter(rival => rival.state === 'finished' && rival.elapsed < driver.elapsed).length : undefined;
+        graphics.startSignal(launched ? 'green' : startTime < 1 ? 'red' : 'amber', place);
         hudTime += dt;
         if (hudTime > .035) {
           hudTime = 0;
@@ -858,6 +1018,7 @@ function start() {
           if (!mapContents.hidden) map.update(driver, rivals);
         }
       }
+      if (screen === 'race') graphics.showBoosts(boosts);
       graphics.frame(driver, dt, brake, screen === 'race' ? rivals : []);
     }
     requestAnimationFrame(animate);

@@ -39,6 +39,7 @@ export class Driver {
   private judgedLap = -1;
   private judgedLimit = false;
   autoRight = false;
+  recoveryAvailable?: (point: TrackPoint) => boolean;
   private checkpoint = 0;
   private recoveryRemaining = 0;
   private airborne = false;
@@ -54,7 +55,7 @@ export class Driver {
   private readonly freeHeading = new Vector3(0, 0, 1);
 
   constructor(course: Course | Course[], best: number | null = null, public magnet = 50,
-    readonly required = Infinity, lane = 0, private readonly shift = 0, private readonly collision?: RoadCollision, private readonly random = Math.random) {
+    readonly required = Infinity, lane = 0, private readonly shift: number | readonly number[] = 0, private readonly collision?: RoadCollision, private readonly random = Math.random) {
     this.lanes = Array.isArray(course) ? course : [course];
     this.lapLane = lane;
     this.best = best;
@@ -62,10 +63,15 @@ export class Driver {
   get lane() {
     return this.course.points.length ? this.course.points[pointIndex(this.course, this.distance)].lane ?? this.lapLane : this.lapLane;
   }
-  get jumping() { return this.airborne; }
+  private nextRail() { return typeof this.shift === 'number' ? (this.lapLane + this.shift) % this.lanes.length : this.shift[this.lapLane]; }
+  isPlannedJump = false;
+  get jumping() { return this.airborne || this.isPlannedJump; }
+  activateBoost() { this.speed = 200 / 3.6; }
   get righting() { return this.recoveryRemaining / .48; }
   recover() {
     if (this.state !== 'crashed') return;
+    const point = this.course.points[pointIndex(this.course, this.checkpoint)];
+    if (this.recoveryAvailable && !this.recoveryAvailable(point)) return;
     this.distance = this.checkpoint;
     this.speed = this.fallTime = this.risk = this.aheadRisk = this.flightTime = 0;
     this.balance = null;
@@ -85,7 +91,7 @@ export class Driver {
     this.state = 'crashed';
     this.fallTime = 0;
     this.reason = reason;
-    if (this.airborne) {
+    if (this.jumping) {
       this.fallingPosition.copy(this.airPosition);
       this.fallingVelocity.copy(this.airVelocity);
     } else {
@@ -94,7 +100,7 @@ export class Driver {
       this.fallingPosition.copy(point.position).addScaledVector(point.up, .11);
       this.fallingVelocity.copy(point.forward).multiplyScalar(this.speed);
     }
-    this.airborne = false;
+    this.airborne = this.isPlannedJump = false;
   }
 
   step(input: Controls, dt: number) {
@@ -140,10 +146,10 @@ export class Driver {
     } else if (!point.airborne && !this.airborne) this.flightTime = 0;
 
     const oldSpeed = this.speed;
-    const traction = input.brake ? -BRAKE : input.gas ? motor(this.speed) : -.6;
+    const traction = point.gap ? 0 : input.brake ? -BRAKE : input.gas && this.speed <= MAX_SPEED ? motor(this.speed) : -.6;
     const acceleration = traction + (point.boost || 0) - G * point.forward.y - DRAG * this.speed ** 2;
     this.speed = this.airborne ? Math.max(0, Math.min(MAX_SPEED, this.airVelocity.dot(point.forward)))
-      : Math.max(0, Math.min(MAX_SPEED, this.speed + acceleration * dt));
+      : Math.max(0, Math.min(Math.max(MAX_SPEED, oldSpeed), this.speed + acceleration * dt));
     const lapDistance = this.course.length;
     this.distance += (oldSpeed + this.speed) * .5 * dt;
     this.elapsed += dt;
@@ -164,7 +170,7 @@ export class Driver {
       }
       this.distance = remainder;
       this.checkpoint = 0;
-      this.lapLane = (this.lapLane + this.shift) % this.lanes.length;
+      this.lapLane = this.nextRail();
     }
 
     if (this.airborne) {
@@ -189,21 +195,28 @@ export class Driver {
     }
 
     const contactPoint = this.course.points[pointIndex(this.course, this.distance)];
+    this.isPlannedJump = Boolean(contactPoint.gap);
+    if (this.isPlannedJump) {
+      const next = this.course.points[pointIndex(this.course, this.distance) + 1] ?? contactPoint;
+      const fraction = Math.max(0, Math.min(1, (this.distance - contactPoint.s) / Math.max(.001, next.s - contactPoint.s)));
+      this.airPosition.copy(contactPoint.position).lerp(next.position, fraction).addScaledVector(contactPoint.up, .11);
+      this.airVelocity.copy(contactPoint.forward).multiplyScalar(this.speed);
+    }
     const actual = margin(contactPoint, this.speed, this.magnet);
-    this.balance = this.airborne ? null : actual;
-    const measured = this.airborne ? 0 : actual.risk;
+    this.balance = this.jumping ? null : actual;
+    const measured = this.jumping ? 0 : actual.risk;
     this.risk += (measured - this.risk) * (1 - Math.exp(-dt * (measured > this.risk ? 14 : 5)));
     if (contactPoint.piece !== this.judgedPiece || this.laps !== this.judgedLap) {
       this.judgedPiece = contactPoint.piece;
       this.judgedLap = this.laps;
       this.judgedLimit = false;
     }
-    if (!this.airborne && actual.excess > 1e-8) {
+    if (!this.jumping && actual.excess > 1e-8) {
       this.risk = Math.max(1, this.risk);
       this.crash(actual.detaching ? 'Срыв с направляющей' : 'Силы сцепления не хватило в повороте', contactPoint);
       return;
     }
-    if (!this.airborne && actual.atLimit && !this.judgedLimit) {
+    if (!this.jumping && actual.atLimit && !this.judgedLimit) {
       this.judgedLimit = true;
       if (this.random() < riskChances[riskBand(actual.risk)]) {
         this.risk = Math.max(actual.risk, this.risk);
@@ -214,7 +227,7 @@ export class Driver {
     this.forecast -= dt;
     if (this.forecast > 0) return;
     this.forecast = .06;
-    const upcomingLane = this.lanes[(this.lapLane + this.shift) % this.lanes.length];
+    const upcomingLane = this.lanes[this.nextRail()];
     const brake = Math.max(4, BRAKE + G * point.forward.y - (point.boost || 0) - 2);
     const horizon = Math.max(7, this.speed * .56 + this.speed ** 2 / (2 * brake));
     let forecast = 0;

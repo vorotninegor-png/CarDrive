@@ -81,7 +81,20 @@
       <label>Число элементов <input id="piece-count" type="number" min="8" max="2500" value="100" required></label>
       <label>Дорожки <select id="generator-lanes"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
       <label>Сложность <output id="difficulty-value">4</output><input id="difficulty" type="range" min="1" max="10" value="4"></label>
-      <fieldset class="generation-parts">
+      <label>Seed трассы <input id="track-seed" type="text" maxlength="48" placeholder="Случайный"></label>
+    <details>
+      <summary>Окружение</summary>
+      <label>Тематика <select id="world-theme"></select></label>
+      <label>Seed мира <input id="world-seed" type="text" maxlength="64" placeholder="Seed трассы"></label>
+      <label>Плотность декораций <input id="world-density" type="range" min="0" max="100"></label>
+      <label>Количество растительности <input id="world-foliage" type="range" min="0" max="100"></label>
+      <label>Сложность рельефа <input id="world-terrain" type="range" min="0" max="100"></label>
+      <label>Время суток <select id="world-time"><option value="day">День</option><option value="sunset">Закат</option><option value="night">Ночь</option><option value="cycle">Смена дня и ночи</option></select></label>
+      <label>Погода <select id="world-weather"><option value="clear">Ясно</option><option value="fog">Туман</option><option value="rain">Дождь</option><option value="snow">Снег</option></select></label>
+      <label>Качество окружения <select id="world-quality"><option value="high">Высокое</option><option value="low">Низкое</option></select></label>
+      <button id="apply-world" type="button">Обновить окружение текущей трассы</button>
+    </details>
+    <fieldset class="generation-parts">
         <legend>Детали трассы</legend>
         <div class="part-actions"><button id="all-parts" type="button">Выбрать все</button>
         <button id="no-parts" type="button">Снять все</button></div>
@@ -118,6 +131,26 @@
     </div>
     <div class="actions"><button id="close-track">Замкнуть</button><button id="fit">Общий обзор</button><button id="blank">Новая трасса</button></div>
     <div class="actions"><button class="primary" data-open="race">Играть</button><button data-save>Сохранить</button></div>
+    <details class="decor-editor">
+      <summary>Декорации</summary>
+      <label>Каталог <select id="decor-kind"></select></label>
+      <label>Размещённые объекты <select id="decor-list"></select></label>
+      <div class="geometry-fields">
+        <label>X <input id="decor-x" type="number" step="1" value="0"></label>
+        <label>Z <input id="decor-z" type="number" step="1" value="-20"></label>
+        <label>Поворот, ° <input id="decor-angle" type="number" step="15" value="0"></label>
+        <label>Масштаб <input id="decor-scale" type="number" min=".2" max="4" step=".1" value="1"></label>
+        <label>Область, м <input id="decor-area" type="number" min="5" max="150" value="25"></label>
+      </div>
+      <div class="actions">
+        <button id="decor-add" type="button">Разместить</button>
+        <button id="decor-move" type="button">Применить изменения</button>
+        <button id="decor-copy" type="button">Копировать</button>
+        <button id="decor-delete" type="button">Удалить объект</button>
+        <button id="decor-fill" type="button">Заполнить область</button>
+        <button id="decor-clear" type="button">Очистить декорации</button>
+      </div>
+    </details>
     <p id="editor-info" class="status" aria-live="polite"></p>
   </section>
 
@@ -136,6 +169,8 @@
     <label>Разрешение рендера <select id="resolution"><option value="auto">Авто</option><option value="1">100%</option><option value="0.75">75%</option><option value="0.6">60%</option></select></label>
     <label>Сила магнита <output id="magnet-value">50%</output><input id="magnet" type="range" min="0" max="100" value="50"></label>
     <label class="toggle"><input id="auto-right" type="checkbox" checked> Автоматически вернуть машину после аварии</label>
+    <label class="toggle"><input type="checkbox" id="world-effects" checked> Эффекты окружения</label>
+    <label class="toggle"><input type="checkbox" id="world-audio"> Звуки окружения</label>
     <label>Пропорции мини-карты <select id="map-ratio"><option value="auto">Авто</option><option value="1:1">1:1</option><option value="4:3">4:3</option><option value="16:9">16:9</option><option value="21:9">21:9</option></select></label>
     <label>Соперники в следующем заезде <select id="rival-count"><option>0</option><option>1</option><option>2</option><option>3</option></select></label>
     <p>W или ↑ — газ. S, ↓ или пробел — тормоз. C — камера. R — поставить машину на колёса после вылета. Esc — меню.</p>

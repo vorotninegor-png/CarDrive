@@ -7,7 +7,7 @@ export const CORNER_CUT = 14;
 export const turnKinds = ['turn', 'bank'] as const;
 export const straightUnits: Partial<Record<Kind, number>> = {
   short: 1, straight: 8, long: 56, start: 8, shuffle: 56, bridge: 42, tunnel: 8, boost: 8,
-  wave: 24, chicane: 48, jump: 40, loop: 56, asyncLoop: 56, doubleLoop: 80, barrel: 56, vertical: 24, spiral: 82,
+  wave: 24, chicane: 48, jump: 40, loop: 56, asyncLoop: 56, doubleLoop: 80, barrel: 56, vertical: 24, spiral: 82, swapJump: 52, wovenLoop: 108, taperLoop: 92, mergeTaper: 122,
 };
 
 type Arc = [Vector3, Vector3, Vector3, Vector3];
@@ -53,6 +53,9 @@ export function stockPiece(kind: Kind, direction = 1): Piece {
   const base = { ...defaultPiece(kind), stock: true as const };
   if (isTurnModule(kind)) return { ...base, length: 40 + 28 * turnModules[kind] * Math.PI / 180,
     radius: 28, angle: Math.sign(direction || 1) * turnModules[kind] };
+  if (kind === 'mergeTaper') return { ...base, length: 244, angle: Math.sign(direction || 1) };
+  if (kind === 'wovenLoop') return { ...base, length: 216 };
+  if (kind === 'swapJump') return { ...base, length: 104 };
   if (kind === 'taperLoop') return { ...base, length: 184, angle: Math.sign(direction || 1) };
   if (kind === 'verticalHairpin') return { ...base, length: 109 };
   if (kind === 'spiral') return { ...base, ...bezier(helix()), angle: 0, radius: 14, rise: 15 };

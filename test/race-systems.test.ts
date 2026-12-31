@@ -1,0 +1,85 @@
+import { expect, it } from 'vitest';
+import { Vector3 } from 'three';
+import { boostPads, BOOST_SPEED } from '../src/boost-pads';
+import { vehicleContacts } from '../src/vehicle-contacts';
+import { compileLayout } from '../src/network';
+import { stockPiece } from '../src/stock';
+import { Driver } from '../src/driver';
+import { safeBoost } from '../src/boost-safety';
+
+it('rotates a single active rail at 0.7 seconds and locks the pad for 1.5 seconds after boosting', () => {
+  const layout = { name: 'Разгон', lanes: 2, pieces: [stockPiece('straight'), stockPiece('boost'), stockPiece('long')] };
+  const course = compileLayout(layout).courses;
+  const cars = course.map((_, rail) => {
+    const driver = new Driver(course.map(lane => ({ ...lane, closed: true })), null, 50, Infinity, rail);
+    driver.state = 'driving';
+    driver.speed = 10;
+    return driver;
+  });
+  const control = boostPads(layout, () => 0);
+  expect(control.pads[0].lane).toBe(0);
+  control.step(.69, cars);
+  expect(control.pads[0].lane).toBe(0);
+  control.step(.01, cars);
+  expect(control.pads[0].lane).toBe(1);
+  cars.forEach((car, index) => car.distance = course[index].points[course[index].offsets[1] + 1].s);
+  control.step(.01, cars);
+  expect(cars[1].speed).toBe(BOOST_SPEED);
+  expect(cars[0].speed).toBe(10);
+  expect(control.pads[0].blue).toBe(true);
+  cars[1].step({ gas: true, brake: false }, 1 / 120);
+  expect(cars[1].speed).toBeLessThan(BOOST_SPEED);
+  expect(cars[1].speed * 3.6).toBeGreaterThan(150);
+  control.step(1.49, cars);
+  expect(control.pads[0].blue).toBe(true);
+  control.step(.01, cars);
+  expect(control.pads[0].blue).toBe(false);
+  expect(control.pads[0].lane).toBe(0);
+});
+
+it('checks the coasting horizon and detects actual impacts with vertical clearance', () => {
+  const straight = compileLayout({ name: 'Прямая', pieces: [stockPiece('boost'), stockPiece('long')] });
+  const corner = compileLayout({ name: 'Опасный вираж', pieces: [stockPiece('boost'), stockPiece('flat90'), stockPiece('long')] });
+  expect(safeBoost(straight, 0, 50)).toBe(true);
+  expect(safeBoost(corner, 0, 50)).toBe(false);
+  const low = { ...straight.courses[0], closed: true };
+  const high = { ...low, points: low.points.map(point => ({ ...point, position: point.position.clone().add(new Vector3(0, 2, 0)) })) };
+  const make = (route: typeof low, distance: number) => {
+    const car = new Driver(route);
+    car.state = 'driving';
+    car.distance = distance;
+    car.speed = 25;
+    return car;
+  };
+  const first = make(low, 4), second = make(low, 5), above = make(high, 4);
+  vehicleContacts([first, second, above])();
+  expect(first.state).toBe('crashed');
+  expect(second.state).toBe('crashed');
+  expect(above.state).toBe('driving');
+});
+
+it('flies through a road gap and lands four cars on their mirrored rails without contact', () => {
+  const net = compileLayout({ name: 'Прыжок', lanes: 4, pieces: [stockPiece('swapJump'), stockPiece('straight')] });
+  expect(net.permutation).toEqual([3, 2, 1, 0]);
+  expect(net.problems.size).toBe(0);
+  const routes = net.courses.map(course => ({ ...course, closed: true }));
+  const cars = routes.map((_, rail) => {
+    const car = new Driver(routes, null, 50, 1, rail, net.permutation);
+    car.state = 'driving';
+    car.speed = 22;
+    return car;
+  });
+  const collide = vehicleContacts(cars);
+  const seen = new Set<number>();
+  for (let frame = 0; frame < 1800 && cars.some(car => car.state !== 'finished'); frame++) {
+    for (const [i, car] of cars.entries()) {
+      car.step({ gas: car.speed < 22, brake: car.speed > 22.5 }, 1 / 120);
+      if (car.jumping) seen.add(i);
+    }
+    collide();
+    if (cars.some(car => car.state === 'crashed')) throw Error('Столкновение при прыжке');
+  }
+  expect(seen.size).toBe(4);
+  expect(cars.map(car => car.lane)).toEqual([3, 2, 1, 0]);
+  expect(cars.every(car => car.state === 'finished' && !car.jumping)).toBe(true);
+});

@@ -31,6 +31,8 @@ export class RoadCollision {
 
   constructor(private readonly courses: Course[], private readonly flat?: { course: Course; piece: number }) {
     for (const [rail, course] of courses.entries()) for (let i = 0; i < course.points.length - 1; i += 2) {
+      if (rail && course.points[i].merged && course.points[i + 1].merged) continue;
+      if (course.points[i].gap || course.points[i + 1].gap) continue;
       const wide = this.isFlat(i);
       if (wide && rail !== 0) continue;
       const surface = wide ? this.flat!.course : course;

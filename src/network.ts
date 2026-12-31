@@ -14,19 +14,20 @@ export interface Network {
   courses: Course[];
   count: number;
   shift: number;
+  permutation: number[];
   flatShuffle: boolean;
   closed: boolean;
   issue: string;
   problems: Set<number>;
 }
-function cycleCoversAll(shift: number, count: number) {
-  if (count === 1) return true;
-  let lane = shift % count, visited = 1;
-  while (lane !== 0 && visited < count) {
-    lane = (lane + shift) % count;
-    visited++;
+function cycleCoversAll(permutation: readonly number[]) {
+  const visited = new Set<number>();
+  let lane = 0;
+  while (!visited.has(lane)) {
+    visited.add(lane);
+    lane = permutation[lane];
   }
-  return visited === count;
+  return visited.size === permutation.length;
 }
 
 export function compileLayout(layout: Layout, inspect = true, legacyShuffle = false): Network {
@@ -35,7 +36,12 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
   let problems = new Set<number>();
   const shuffles = layout.pieces.flatMap((piece, index) => piece.kind === 'shuffle' ? [index] : []);
   const direction = legacyShuffle ? 1 : count - 1;
-  const shift = shuffles.length * direction % count;
+  const switchLane = (part: number, lane: number) => layout.pieces[part].kind === 'shuffle' ? (lane + direction) % count
+    : !legacyShuffle && layout.pieces[part].kind === 'swapJump' ? count - 1 - lane
+    : !legacyShuffle && layout.pieces[part].kind === 'wovenLoop' ? (lane + 1) % count : lane;
+  const permutation = Array.from({ length: count }, (_, lane) =>
+    layout.pieces.reduce((current, _part, i) => switchLane(i, current), lane));
+  const shift = permutation[0];
   let issue = base.issue;
   const marker = layout.pieces.findIndex(piece => piece.kind === 'start');
   if (marker > 0 || layout.pieces.filter(piece => piece.kind === 'start').length > 1) {
@@ -49,7 +55,7 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
   } else if (!legacyShuffle && shuffles.length === 1 && base.points.slice(base.offsets[shuffles[0]])
     .some(point => point.piece === shuffles[0] && (Math.abs(point.forward.y) > .002 || point.up.y < .9999))) {
     issue = 'Перемешивание должно лежать горизонтально, без подъёма и крена.';
-  } else if (base.closed && !cycleCoversAll(shift, count)) {
+  } else if (base.closed && !cycleCoversAll(permutation)) {
     issue = 'Перестановки за круг должны образовать один цикл по всем дорожкам.';
   }
   const courses = Array.from({ length: count }, (_, start) => {
@@ -58,7 +64,7 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
     let previous: Vector3 | undefined;
     let activePiece = -1;
     const points: TrackPoint[] = base.points.map((point, i) => {
-      if (activePiece !== point.piece && activePiece >= 0 && layout.pieces[activePiece].kind === 'shuffle') lane = (lane + direction) % count;
+      if (activePiece !== point.piece && activePiece >= 0) lane = switchLane(activePiece, lane);
       activePiece = point.piece;
       const kind = layout.pieces[point.piece].kind;
       const position = point.position.clone();
@@ -76,15 +82,32 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
         if (point.t < .5) nextLane = lane;
       }
 
-      if (kind === 'asyncLoop' || (layout.pieces[point.piece].localControls && (kind === 'loop' || legacyShuffle && kind === 'doubleLoop'))) {
+      const mergeZone = !legacyShuffle && kind === 'mergeTaper' && point.t > .67;
+      const merge = mergeZone ? Math.min(smooth((point.t - .67) / .085), smooth((1 - point.t) / .057)) : 0;
+      if (mergeZone) lateral *= 1 - merge;
+      if (!legacyShuffle && kind === 'swapJump') {
+        const flight = Math.max(0, Math.min(1, (point.t - .30) / .40));
+        const spacing = 1 + .26 * (smooth(Math.min(1, point.t / .22)) - smooth(Math.max(0, (point.t - .78) / .22)));
+        const exit = switchLane(point.piece, lane);
+        lateral = spacing * (laneOffset(lane, count) * (1 - smooth(flight)) + laneOffset(exit, count) * smooth(flight));
+        const peak = 2.8 + lane * 2.05;
+        const shoulder = Math.min(1, Math.min(point.t, 1 - point.t) / .30);
+        const height = point.t < .30 || point.t > .70 ? peak * shoulder ** 2 * (2.1 - 1.1 * shoulder)
+          : peak * (1 + 1.2 * flight * (1 - flight));
+        position.addScaledVector(point.up, height);
+        if (flight >= .5) nextLane = exit;
+      }
+
+      if (kind === 'asyncLoop' || !legacyShuffle && kind === 'wovenLoop' || (layout.pieces[point.piece].localControls && (kind === 'loop' || legacyShuffle && kind === 'doubleLoop'))) {
         const repetitions = kind === 'doubleLoop' ? 2 : 1;
         const section = point.t * repetitions;
         const phaseTime = section - Math.min(repetitions - 1, Math.floor(section));
-        const stagger = kind === 'asyncLoop' ? .08 * lane / Math.max(1, count - 1) : 0;
+        const woven = kind === 'wovenLoop';
+        const stagger = kind === 'asyncLoop' || woven ? .08 * lane / Math.max(1, count - 1) : 0;
         const entry = .18 + stagger;
-        const exit = .73 + stagger;
+        const exit = (woven ? .53 : .73) + stagger;
         const length = layout.pieces[point.piece].length / repetitions;
-        const radius = layout.pieces[point.piece].radius ?? Math.min(10, Math.max(4.7, length * .13));
+        const radius = woven ? 10 + lane * .82 : layout.pieces[point.piece].radius ?? Math.min(10, Math.max(4.7, length * .13));
         const axis = length * (.26 + stagger);
         const drift = 2.5 + (count - 1) * 1.87;
         let along: number;
@@ -103,12 +126,19 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
           lateral += drift * (1 - smooth(rejoin));
         }
         position.addScaledVector(point.forward, along - length * phaseTime);
+        if (woven && count > 1) {
+          const cross = smooth((point.t - .72) / .20);
+          const exitLane = switchLane(point.piece, lane);
+          if (cross >= .5) nextLane = exitLane;
+          lateral += (laneOffset(exitLane, count) - laneOffset(lane, count)) * cross;
+          if (lane === count - 1) position.addScaledVector(point.up, 5.2 * Math.min(smooth((point.t - .64) / .11), smooth((1 - point.t) / .10)));
+        }
       }
       position.addScaledVector(point.right, lateral);
       if (previous) length += previous.distanceTo(position);
       previous = position;
       const last = i === base.points.length - 1;
-      return { ...point, position, up, forward: point.forward.clone(), right: point.right.clone(),
+      return { ...point, mergeZone, merged: merge > .999, position, up, forward: point.forward.clone(), right: point.right.clone(),
         curvature: point.curvature.clone(), s: length, lane: last && kind === 'shuffle' ? (lane + direction) % count : nextLane };
     });
     for (let i = 1; i < points.length - 1; i++) {
@@ -121,8 +151,8 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
   });
   // Measure tangent change over arc length, including across the physical lane-to-lane seam.
   for (const [lane, course] of courses.entries()) {
-    const previous = courses[(lane - shift + count) % count];
-    const next = courses[(lane + shift) % count];
+    const previous = courses[permutation.indexOf(lane)];
+    const next = courses[permutation[lane]];
     let left = 0, right = 0;
     for (const [i, p] of course.points.entries()) {
       while (left + 1 < i && p.s - course.points[left + 1].s >= .65) left++;
@@ -147,7 +177,7 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
   if (inspect && base.closed && !issue && courses.length > 0) {
     const connected = courses.every((course, i) => {
       const last = course.points.at(-1)!;
-      const next = courses[(i + shift) % count].points[0];
+      const next = courses[permutation[i]].points[0];
       return last.position.distanceTo(next.position) < .025 && last.up.dot(next.up) > .999
         && last.forward.dot(next.forward) > .999;
     });
@@ -155,10 +185,10 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
 
   }
   if (inspect && base.points.length > 2) {
-    problems = conflicts(courses, shift, base.closed, layout.pieces, !legacyShuffle);
+    problems = conflicts(courses, permutation, base.closed, layout.pieces, !legacyShuffle);
     if (problems.size && (legacyShuffle || !issue || issue === base.issue)) issue = 'Полотно или габарит машины пересекает другой участок.';
   }
   const closed = base.closed && !issue;
   courses.forEach(course => { course.closed = closed; course.issue = issue; });
-  return { base, courses, count, shift, flatShuffle: !legacyShuffle, closed, issue, problems };
+  return { base, courses, count, shift, permutation, flatShuffle: !legacyShuffle, closed, issue, problems };
 }

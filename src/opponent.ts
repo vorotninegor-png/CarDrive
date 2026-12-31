@@ -24,7 +24,7 @@ export function startLanes(count: number, random = Math.random) {
   return lanes;
 }
 
-export function drivingPlans(courses: Course[], magnet: number, shift: number) {
+export function drivingPlans(courses: Course[], magnet: number, shift: number | readonly number[]) {
   const lanes = courses.map(course => Float32Array.from(course.points,
     point => Math.min(MAX_SPEED ** 2, safeInterval(point, magnet).max)));
   const braking = courses.map(course => Float32Array.from(course.points,
@@ -33,7 +33,7 @@ export function drivingPlans(courses: Course[], magnet: number, shift: number) {
   for (let pass = 0; pass < 2; pass++) for (const [lane, course] of courses.entries()) {
     const target = lanes[lane];
     if (!target.length) continue;
-    const next = lanes[(lane + shift) % lanes.length];
+    const next = lanes[typeof shift === 'number' ? (lane + shift) % lanes.length : shift[lane]];
     target[target.length - 1] = Math.min(target[target.length - 1], next[0]);
     for (let i = target.length - 2; i >= 0; i--) {
       const ds = course.points[i + 1].s - course.points[i].s;
