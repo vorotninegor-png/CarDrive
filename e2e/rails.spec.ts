@@ -118,6 +118,9 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
 
   await page.getByRole('button', { name: 'Конструктор трассы', exact: true }).click();
   const editor = page.locator('#editor');
+  for (const name of ['Плоский поворот 135°', 'Наклонный поворот 180°', 'Вертикальная шпилька', 'Сужающаяся боковая спираль']) {
+    await expect(editor.getByRole('button', { name, exact: true })).toBeVisible();
+  }
   await expect(editor.getByRole('listbox').locator('option')).toHaveCount(1000);
   await editor.getByRole('button', { name: 'Новая трасса' }).click();
   await page.locator('#editor-lanes').selectOption('1');

@@ -1,5 +1,6 @@
 
-import { autoClose, kinds, palette, MAX_PIECES, type Layout, type Piece } from './track';
+import { isTurnModule } from './track-shapes';
+import { autoClose, kinds, palette, editorPalette, MAX_PIECES, type Layout, type Piece } from './track';
 import { buildTrack, planTracks } from './generator';
 import { centerBoard, fitsBoard } from './board';
 import { stockPiece, closeStockStraights } from './stock';
@@ -298,7 +299,7 @@ function start() {
     editorLength.value = piece ? String(Number(piece.length.toFixed(1))) : '';
     editorAngle.value = piece ? String(Number(piece.angle.toFixed(1))) : '';
     button('rotate').disabled = !piece || ['join', 'shuffle', 'start'].includes(piece.kind);
-    button('mirror').disabled = !piece?.stock || !['turn', 'bank', 'hairpin'].includes(piece.kind);
+    button('mirror').disabled = !piece?.stock || !(['turn', 'bank', 'hairpin', 'taperLoop'].includes(piece.kind) || isTurnModule(piece.kind));
     button('delete').disabled = !piece;
     button('move-up').disabled = !canMove(-1);
     button('move-down').disabled = !canMove(1);
@@ -388,7 +389,7 @@ function start() {
       }
     }
   }
-  for (const kind of palette) {
+  for (const kind of editorPalette) {
     const title = kinds[kind];
     const add = document.createElement('button');
     add.type = 'button';

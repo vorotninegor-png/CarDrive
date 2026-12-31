@@ -1,14 +1,18 @@
 
 import { CubicBezierCurve3, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
+import { moduleShape } from './track-shapes';
 
 export const MIN_PIECES = 8;
 export const MAX_PIECES = 2500;
 export const kinds = {
   turn: 'Поворот', long: 'Длинная прямая', short: 'Короткая прямая', straight: 'Средняя прямая',
   loop: 'Синхронная петля', asyncLoop: 'Асинхронная петля', barrel: 'Бочка', bridge: 'Мост',
-  jump: 'Трамплин', vertical: 'Вертикальный поворот', start: 'Старт / Финиш', shuffle: 'Перемешивание',
-  hairpin: 'Шпилька', chicane: 'Шикана', spiral: 'Спираль', wave: 'Волна', doubleLoop: 'Двойная петля',
+  jump: 'Горка', vertical: 'Вертикальный поворот', start: 'Старт / Финиш', shuffle: 'Перемешивание',
+  hairpin: 'Шпилька', chicane: 'Шикана', spiral: 'Спираль', wave: 'Волна', doubleLoop: 'Вложенная двойная петля',
   boost: 'Ускоритель', tunnel: 'Тоннель', bank: 'Наклонный вираж',
+  flat45: 'Плоский поворот 45°', flat90: 'Плоский поворот 90°', flat135: 'Плоский поворот 135°', flat180: 'Плоский поворот 180°',
+  bank45: 'Наклонный поворот 45°', bank90: 'Наклонный поворот 90°', bank135: 'Наклонный поворот 135°', bank180: 'Наклонный поворот 180°',
+  verticalHairpin: 'Вертикальная шпилька', taperLoop: 'Сужающаяся боковая спираль',
   climb: 'Подъём', descent: 'Спуск', join: 'Замыкание',
 } as const;
 export type Kind = keyof typeof kinds;
@@ -27,6 +31,7 @@ export interface Piece {
 }
 export interface Layout { name: string; pieces: Piece[]; lanes?: number; board?: [number, number] }
 export const palette = (Object.keys(kinds) as Kind[]).slice(0, 20);
+export const editorPalette = [...palette, 'flat45', 'flat90', 'flat135', 'flat180', 'bank45', 'bank90', 'bank135', 'bank180', 'verticalHairpin', 'taperLoop'] as const;
 export const defaultPiece = (kind: Kind): Piece => ({
   kind,
   length: ({ short: 5, straight: 10, long: 24, jump: 24, bridge: 38, spiral: 39, shuffle: 54,
@@ -35,7 +40,7 @@ export const defaultPiece = (kind: Kind): Piece => ({
 });
 type Frame = { position: Vector3; forward: Vector3; up: Vector3 };
 type Raw = Frame & { piece: number; t: number };
-export type TrackPoint = Raw & { s: number; right: Vector3; curvature: Vector3; airborne: boolean; boost?: number; lane?: number };
+export type TrackPoint = Raw & { s: number; right: Vector3; curvature: Vector3; airborne: boolean; boost?: number; lane?: number; guided?: boolean };
 export interface Course {
   points: TrackPoint[];
   length: number;
@@ -98,10 +103,16 @@ function local(piece: Piece, t: number, width: number) {
   return new Vector3(x, y, z);
 }
 
-function evaluate(piece: Piece, frame: Frame, index: number, width: number) {
+function evaluate(piece: Piece, frame: Frame, index: number, width: number, legacy: boolean) {
   const right = new Vector3().crossVectors(frame.up, frame.forward);
   const transform = new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(right, frame.up, frame.forward))
     .multiply(new Quaternion().setFromAxisAngle(FORWARD, piece.rotation * Math.PI / 180));
+  const shape = !legacy && moduleShape(piece, width);
+  if (shape) return shape.map((sample, j) => ({
+    position: sample.position.applyQuaternion(transform).add(frame.position),
+    forward: sample.forward.applyQuaternion(transform),
+    up: sample.up.applyQuaternion(transform), piece: index, t: j / (shape.length - 1),
+  }));
   if (piece.spline?.length) {
     const curves = piece.spline.map(({ span, controls }) => ({
       span, curve: new CubicBezierCurve3(...controls.map(p => new Vector3(...p)) as [Vector3, Vector3, Vector3, Vector3]),
@@ -245,14 +256,14 @@ function evaluate(piece: Piece, frame: Frame, index: number, width: number) {
   return points;
 }
 
-export function compile(pieces: Piece[], inspect = true, width = 1): Course {
+export function compile(pieces: Piece[], inspect = true, width = 1, legacy = false): Course {
   let pose: Frame = { position: new Vector3(), forward: FORWARD, up: UP };
   const raw: Raw[] = [];
   const offsets: number[] = [];
   let brokenJoint = false;
   for (const [index, piece] of pieces.entries()) {
     offsets.push(raw.length);
-    const points = evaluate(piece, pose, index, width);
+    const points = evaluate(piece, pose, index, width, legacy);
     const entry = points[0];
     if (entry.position.distanceTo(pose.position) > .012 || entry.forward.dot(pose.forward) < .9998
       || entry.up.dot(pose.up) < .998) brokenJoint = true;
@@ -279,7 +290,8 @@ export function compile(pieces: Piece[], inspect = true, width = 1): Course {
     const curvature = after.forward.clone().sub(before.forward).divideScalar(span);
     return { ...point, s: length, curvature, right: new Vector3().crossVectors(point.up, point.forward).normalize(),
       boost: pieces[point.piece].kind === 'boost' ? 4.5 * Math.sin(Math.PI * point.t) ** 2 : 0,
-      airborne: pieces[point.piece].kind === 'jump' && point.t > .36 && point.t < .48 };
+      guided: !legacy && ['loop', 'asyncLoop', 'doubleLoop', 'taperLoop'].includes(pieces[point.piece].kind),
+      airborne: (legacy || !pieces[point.piece].stock) && pieces[point.piece].kind === 'jump' && point.t > .36 && point.t < .48 };
   });
   // Bank the final road frames without feeding the roll back into socket placement.
   for (const [i, point] of points.entries()) {

@@ -31,7 +31,7 @@ function cycleCoversAll(shift: number, count: number) {
 
 export function compileLayout(layout: Layout, inspect = true, legacyShuffle = false): Network {
   const count = Math.max(1, Math.min(4, layout.lanes ?? 1));
-  const base = compile(layout.pieces, false, count);
+  const base = compile(layout.pieces, false, count, legacyShuffle);
   let problems = new Set<number>();
   const shuffles = layout.pieces.flatMap((piece, index) => piece.kind === 'shuffle' ? [index] : []);
   const direction = legacyShuffle ? 1 : count - 1;
@@ -76,7 +76,7 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
         if (point.t < .5) nextLane = lane;
       }
 
-      if (kind === 'asyncLoop' || (layout.pieces[point.piece].localControls && (kind === 'loop' || kind === 'doubleLoop'))) {
+      if (kind === 'asyncLoop' || (layout.pieces[point.piece].localControls && (kind === 'loop' || legacyShuffle && kind === 'doubleLoop'))) {
         const repetitions = kind === 'doubleLoop' ? 2 : 1;
         const section = point.t * repetitions;
         const phaseTime = section - Math.min(repetitions - 1, Math.floor(section));

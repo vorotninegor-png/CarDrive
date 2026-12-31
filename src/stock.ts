@@ -1,4 +1,5 @@
 import { CubicBezierCurve3, Vector3 } from 'three';
+import { isTurnModule, turnModules } from './track-shapes';
 import { compile, MAX_PIECES, defaultPiece, type Kind, type Piece } from './track';
 
 export const SOCKET_UNIT = 2;
@@ -50,6 +51,10 @@ function helix(): Arc[] {
 
 export function stockPiece(kind: Kind, direction = 1): Piece {
   const base = { ...defaultPiece(kind), stock: true as const };
+  if (isTurnModule(kind)) return { ...base, length: 40 + 28 * turnModules[kind] * Math.PI / 180,
+    radius: 28, angle: Math.sign(direction || 1) * turnModules[kind] };
+  if (kind === 'taperLoop') return { ...base, length: 184, angle: Math.sign(direction || 1) };
+  if (kind === 'verticalHairpin') return { ...base, length: 109 };
   if (kind === 'spiral') return { ...base, ...bezier(helix()), angle: 0, radius: 14, rise: 15 };
   if (kind === 'turn' || kind === 'bank' || kind === 'hairpin') {
     const sign = direction < 0 ? -1 : 1;

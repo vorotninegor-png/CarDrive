@@ -39,12 +39,14 @@ export function margin(point: TrackPoint, speed: number, magnet: number) {
   const hold = normal ? normalHold : lateralHold;
   const push = normal ? normalPush : lateralPush;
   const risk = Math.max(normalRisk, lateralRisk);
+  if (point.guided) return { risk: 0, excess: 0, detaching: false, hold: Math.max(hold, push), push, normal, atLimit: false };
   const excess = (push - hold) / Math.max(1, hold);
   return { risk, excess, detaching: normal && push > hold, hold, push, normal,
     atLimit: hold - push <= Math.max(.05, hold * .02) && push <= hold };
 }
 
 export function safeInterval(point: TrackPoint, magnet = 50, green = false) {
+  if (point.guided) return { min: 0, max: MAX_SPEED ** 2 };
   const limit = adhesion(magnet);
   const lateral = point.curvature.dot(point.right);
   const normal = point.curvature.dot(point.up);
