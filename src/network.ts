@@ -82,15 +82,15 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
         if (point.t < .5) nextLane = lane;
       }
 
-      const mergeZone = !legacyShuffle && kind === 'mergeTaper' && point.t > .67;
-      const merge = mergeZone ? Math.min(smooth((point.t - .67) / .085), smooth((1 - point.t) / .057)) : 0;
+      const mergeZone = !legacyShuffle && kind === 'mergeTaper' && point.t > .62;
+      const merge = mergeZone ? Math.min(smooth((point.t - .62) / .085), smooth((1 - point.t) / .057)) : 0;
       if (mergeZone) lateral *= 1 - merge;
       if (!legacyShuffle && kind === 'swapJump') {
         const flight = Math.max(0, Math.min(1, (point.t - .30) / .40));
         const spacing = 1 + .26 * (smooth(Math.min(1, point.t / .22)) - smooth(Math.max(0, (point.t - .78) / .22)));
         const exit = switchLane(point.piece, lane);
         lateral = spacing * (laneOffset(lane, count) * (1 - smooth(flight)) + laneOffset(exit, count) * smooth(flight));
-        const peak = 2.8 + lane * 3.25;
+        const peak = 2.8 + lane * 4.4;
         const shoulder = Math.min(1, Math.min(point.t, 1 - point.t) / .30);
         const height = point.t < .30 || point.t > .70 ? peak * shoulder ** 2 * (2.1 - 1.1 * shoulder)
           : peak * (1 + 1.2 * flight * (1 - flight));
@@ -107,31 +107,34 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
         const entry = .18 + stagger;
         const exit = (woven ? .53 : .73) + stagger;
         const length = layout.pieces[point.piece].length / repetitions;
-        const radius = woven ? 10 + lane * .82 : layout.pieces[point.piece].radius ?? Math.min(10, Math.max(4.7, length * .13));
-        const axis = length * (.26 + stagger);
+        const radius = woven ? 10 + lane * 4.2 : layout.pieces[point.piece].radius ?? Math.min(10, Math.max(4.7, length * .13));
+        const axis = woven ? length * .31 + lane * .40 : length * (.26 + stagger);
+        const bottom = woven ? 2 + (count - 1 - lane) * 4.2 : 0;
         const drift = 2.5 + (count - 1) * 1.87;
         let along: number;
         if (phaseTime <= entry) {
           along = axis * phaseTime / entry;
+          if (woven) position.addScaledVector(point.up, bottom * smooth(phaseTime / entry));
         } else if (phaseTime < exit) {
           const portion = (phaseTime - entry) / (exit - entry);
           const angle = portion * 2 * Math.PI;
           along = axis + radius * Math.sin(angle);
           lateral += drift * smooth(portion);
-          position.addScaledVector(point.up, radius * (1 - Math.cos(angle)));
+          position.addScaledVector(point.up, bottom + radius * (1 - Math.cos(angle)));
           up = point.up.clone().multiplyScalar(Math.cos(angle)).addScaledVector(point.forward, -Math.sin(angle));
         } else {
           const rejoin = (phaseTime - exit) / (1 - exit);
           along = axis + (length - axis) * rejoin;
           lateral += drift * (1 - smooth(rejoin));
+          if (woven) position.addScaledVector(point.up, bottom * (1 - smooth(rejoin)));
         }
         position.addScaledVector(point.forward, along - length * phaseTime);
         if (woven && count > 1) {
-          const cross = smooth((point.t - .72) / .20);
+          const progress = (phaseTime - entry) / (exit - entry);
+          const cross = smooth((progress - .18) / .67);
           const exitLane = switchLane(point.piece, lane);
           if (cross >= .5) nextLane = exitLane;
           lateral += (laneOffset(exitLane, count) - laneOffset(lane, count)) * cross;
-          if (lane === count - 1) position.addScaledVector(point.up, 5.2 * Math.min(smooth((point.t - .64) / .11), smooth((1 - point.t) / .10)));
         }
       }
       position.addScaledVector(point.right, lateral);

@@ -26,14 +26,9 @@ describe('замкнутый маршрут', () => {
       if (count === 100 && level === 3) {
         const flattened = network.base.points.map(point => ({ ...point, position: point.position.clone().setY(0) }));
         expect(intersects(flattened, network.base.length, true)).toBe(true);
-        const outer = network.base.points.find(point => layout.pieces[point.piece].spline && point.t > .2 && point.t < .8 && point.curvature.x * point.forward.z - point.curvature.z * point.forward.x > .004)!;
-        const inner = network.base.points.find(point => layout.pieces[point.piece].spline && point.t > .2 && point.t < .8 && point.curvature.x * point.forward.z - point.curvature.z * point.forward.x < -.004)!;
-        for (const point of [outer, inner]) {
-          const sideways = point.up.x * point.forward.z - point.up.z * point.forward.x;
-          const bend = point.curvature.x * point.forward.z - point.curvature.z * point.forward.x;
-          expect(Math.abs(sideways)).toBeGreaterThan(.10);
-          expect(sideways * bend).toBeGreaterThan(0);
-        }
+        const flat = network.base.points.filter(point => layout.pieces[point.piece].kind === 'turn');
+        expect(flat.length).toBeGreaterThan(0);
+        expect(flat.every(point => Math.abs(point.up.y - 1) < 1e-8)).toBe(true);
         for (const [i, point] of network.base.points.slice(1).entries()) {
           expect(point.up.dot(network.base.points[i].up)).toBeGreaterThan(.97);
         }

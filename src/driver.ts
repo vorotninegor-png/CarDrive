@@ -123,7 +123,9 @@ export class Driver {
     }
     if (this.state === 'finished' || !this.course.closed) return;
     if (this.recoveryRemaining > 0) {
-      this.recoveryRemaining = Math.max(0, this.recoveryRemaining - dt);
+      const point = this.course.points[pointIndex(this.course, this.distance)];
+      const remaining = this.recoveryRemaining - dt;
+      this.recoveryRemaining = remaining > 0 ? remaining : this.recoveryAvailable?.(point) === false ? dt : 0;
       this.elapsed += dt;
       this.lapTime += dt;
       return;
@@ -206,7 +208,12 @@ export class Driver {
         let landing = contactIndex + 1;
         while (landing + 1 < points.length && points[landing].gap) landing++;
         const end = points[landing];
-        const launchSpeed = Math.max(28, Math.min(MAX_SPEED, this.speed));
+        const launchSpeed = this.speed;
+        if (launchSpeed < 18 || launchSpeed > MAX_SPEED + .01) {
+          this.isPlannedJump = false;
+          this.crash('Скорость вне диапазона трамплина', contactPoint);
+          return;
+        }
         this.plannedFlight = { start: contactPoint.s, end: end.s,
           fromY: contactPoint.position.y, toY: end.position.y, time: (end.s - contactPoint.s) / launchSpeed };
         this.freeHeading.copy(contactPoint.forward);

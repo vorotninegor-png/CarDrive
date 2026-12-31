@@ -1,5 +1,5 @@
 import { diagonalRoute } from './diagonal-route';
-import { safeBoost } from './boost-safety';
+import { firstUnsafeBoost, safeBoost } from './boost-safety';
 import { centerBoard, fitsBoard } from './board';
 import { isDriveable } from './dynamics';
 import { compileLayout, type Network } from './network';
@@ -388,7 +388,7 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
     if (!pieces) continue;
     if (!legacyShuffle && lanes > 1) pieces.push(pieces.shift()!);
     const layout: Layout = { name: 'Трасса ' + count + ' × ' + level, pieces, lanes };
-    const network = compileLayout(layout, true, legacyShuffle);
+    let network = compileLayout(layout, true, legacyShuffle);
     if (!network.closed) { reason = network.issue; continue; }
     layout.board = centerBoard(network);
     if (!fitsBoard(network, layout.board)) { reason = 'Маршрут вышел за границы площадки.'; continue; }
@@ -396,14 +396,18 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
       reason = 'Для одной из дорожек нет безопасного темпа.'; continue;
     }
     if (!legacyShuffle) {
+      let changed = false;
       const open = pieces.map((piece, index) => piece.kind === 'straight' ? index : -1).filter(index => index >= 0);
       for (const [index, piece] of pieces.entries()) {
         if (piece.kind !== 'boost' || safeBoost(network, index, magnet)) continue;
         const replacement = open.findIndex(position => safeBoost(network, position, magnet));
+        changed = true;
         pieces[index] = stockPiece('straight');
         if (replacement >= 0) pieces[open.splice(replacement, 1)[0]] = piece;
       }
-      if ([...required].some(kind => !pieces.some(piece => piece.kind === kind))) {
+      if (changed) network = compileLayout(layout);
+      if (!network.closed || firstUnsafeBoost(layout, network, magnet) >= 0
+        || [...required].some(kind => !pieces.some(piece => piece.kind === kind))) {
         reason = 'Не найден безопасный участок для ускорителя.';
         continue;
       }

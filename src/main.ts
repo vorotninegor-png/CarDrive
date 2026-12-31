@@ -9,6 +9,7 @@ import { stockPiece, closeStockStraights } from './stock';
 import { compileLayout, type Network } from './network';
 import { RoadCollision } from './road-collision';
 import { botController, botDifficulty, drivingPlans, playerTelemetry, raceProgress, startLanes } from './opponent';
+import { firstUnsafeBoost, safeBoost } from './boost-safety';
 import { boostPads, type BoostPads } from './boost-pads';
 import { vehicleContacts } from './vehicle-contacts';
 import { raceMap } from './race-map';
@@ -118,6 +119,25 @@ function start() {
   let driver = new Driver(course.courses, bestLap(layout), +magnet.value, course.count, 0, course.permutation);
   let rivals: Driver[] = [];
   let entrants: Driver[] = [];
+  const soloResults = find<HTMLOListElement>('solo-results');
+  let resultsKey = '';
+  function updateSoloResults() {
+    soloResults.hidden = driver.state !== 'finished' || !!lanActive;
+    if (soloResults.hidden) return;
+    const finished = entrants.map((car, index) => ({ car, index })).filter(entry => entry.car.state === 'finished')
+      .sort((a, b) => a.car.elapsed - b.car.elapsed || a.index - b.index);
+    const key = finished.map(({ index }) => index).join(',');
+    if (key === resultsKey) return;
+    resultsKey = key;
+    const waiting = entrants.map((car, index) => ({ car, index })).filter(entry => entry.car.state !== 'finished');
+    soloResults.replaceChildren(...finished.concat(waiting).map(({ car, index }, place) => {
+      const row = document.createElement('li');
+      const label = index ? 'Бот ' + index : 'Игрок';
+      row.textContent = car.state === 'finished' ? (place + 1) + '. ' + label + ' · ' + timeText(car.elapsed) : label + ' · на трассе';
+      if (!index) row.dataset.player = '';
+      return row;
+    }));
+  }
   let controllers: ReturnType<typeof botController>[] = [];
   let telemetry: ReturnType<typeof playerTelemetry> | undefined;
   let contact: ReturnType<typeof vehicleContacts> | undefined;
@@ -143,7 +163,7 @@ function start() {
   let recordWritten = driver.best;
   let clock = performance.now(), budget = 0, hudTime = 0;
   let storageError = '';
-  let validation: { network: Network; magnet: number; issue: string } | undefined;
+  let validation: { network: Network; magnet: number; issue: string; boostIssue: string } | undefined;
   let lanActive: { layout: Layout; network: Network; playback: LanPlayback } | null = null;
   const lan = lanPanel({
     tracks: () => [{ name: 'Текущая трасса · ' + layout.name, layout }, ...saved().map(item => ({ name: item.layout.name, layout: item.layout }))],
@@ -168,18 +188,20 @@ function start() {
     button('camera').textContent = cameraNames[mode];
     if (mode === 'free') graphics.focus(screen === 'editor' && selected >= 0 ? selected : undefined);
   }
-  function trackIssue() {
+  function trackIssue(resuming = false) {
     if (course.issue) return course.issue;
     const strength = +magnet.value;
     if (validation?.network !== course || validation.magnet !== strength) {
+      const unsafe = firstUnsafeBoost(layout, course, strength);
       validation = {
         network: course, magnet: strength,
+        boostIssue: unsafe < 0 ? '' : 'Ускоритель № ' + (unsafe + 1) + ' расположен перед опасным участком. Перенесите его на безопасную прямую.',
         issue: layout.board && !fitsBoard(course, layout.board) ? 'Трасса выходит за пределы площадки.'
           : course.courses.every(lane => isDriveable(lane.points, strength, true)) ? ''
           : 'На выбранной силе магнита есть участок без достижимой безопасной скорости. Смягчите геометрию или увеличьте магнит.',
       };
     }
-    return validation.issue;
+    return validation.issue || (resuming ? '' : validation.boostIssue);
   }
   function note(message = '') {
     const panel = find(screen + '-info');
@@ -217,7 +239,9 @@ function start() {
     raceDifficulty = botDifficulty(botLevel.value);
     prepareBots();
     entrants = [driver, ...rivals];
-    boosts = racing ? boostPads(layout) : undefined;
+    resultsKey = '';
+    soloResults.hidden = true;
+    boosts = racing ? boostPads(layout, Math.random, index => safeBoost(course, index, +magnet.value)) : undefined;
     graphics.showBoosts(boosts);
     contact = rivals.length ? vehicleContacts(entrants) : undefined;
     if (racing) {
@@ -248,7 +272,7 @@ function start() {
   }
   function open(next: Screen, returning = false) {
     ambient.set(layout.world, next === 'race' && !lanActive && audioToggle.checked && effectsToggle.checked);
-    if (next === 'race' && !lanActive && trackIssue()) {
+    if (next === 'race' && !lanActive && trackIssue(returning && resumable)) {
       open('editor');
       note(trackIssue());
       return;
@@ -788,7 +812,10 @@ function start() {
     redrawLabels();
     rememberSetting('magnet', magnet.value);
   };
-  magnet.onchange = prepareBots;
+  magnet.onchange = () => {
+    prepareBots();
+    if (resumable) boosts = boostPads(layout, Math.random, index => safeBoost(course, index, +magnet.value));
+  };
   rivalCount.onchange = () => rememberSetting('rivals', rivalCount.value);
   autoRight.onchange = () => {
     driver.autoRight = autoRight.checked;
@@ -949,6 +976,7 @@ function start() {
       if (screen === 'race') {
         const gas = pedals.gas || keys.has('KeyW') || keys.has('ArrowUp');
         if (lanActive) {
+        soloResults.hidden = true;
           const lobby = lan.lobby;
           if (lobby) {
             if (lobby.phase === 'racing') lan.client.input(gas, brake);
@@ -1009,6 +1037,7 @@ function start() {
           recordWritten = driver.best;
           bestLap(layout, driver.best);
         }
+        updateSoloResults();
         const place = driver.state === 'finished' ? 1 + rivals.filter(rival => rival.state === 'finished' && rival.elapsed < driver.elapsed).length : undefined;
         graphics.startSignal(launched ? 'green' : startTime < 1 ? 'red' : 'amber', place);
         hudTime += dt;

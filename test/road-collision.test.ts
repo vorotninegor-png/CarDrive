@@ -20,7 +20,7 @@ it('перехватывает падение на полотно и удар с
 
 it('отпускает машину на трамплине, затем принимает её на направляющую', () => {
   const pieces = autoClose([defaultPiece('straight'), defaultPiece('jump'), defaultPiece('long')])!;
-  const course = compile(pieces);
+  const course = compile(pieces, true, 1, true);
   expect(course.closed).toBe(true);
   const collision = new RoadCollision([course]);
   const driver = new Driver(course, null, 50, 1, 0, 0, collision, () => .99);

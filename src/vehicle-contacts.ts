@@ -8,6 +8,11 @@ export function vehicleContacts(cars: Driver[]) {
   const bodies = cars.map(driver => ({ driver, position: new Vector3(), previous: new Vector3(),
     forward: new Vector3(), beforeForward: new Vector3(), active: false, point: sample(driver) }));
   const start = new Vector3(), end = new Vector3(), movement = new Vector3();
+  const closestSquared = () => {
+    movement.copy(end).sub(start);
+    const t = Math.max(0, Math.min(1, -start.dot(movement) / Math.max(1e-8, movement.lengthSq())));
+    return start.addScaledVector(movement, t).lengthSq();
+  };
   function sample(driver: Driver) {
     return driver.course.points[pointIndex(driver.course, driver.distance)];
   }
@@ -35,17 +40,21 @@ export function vehicleContacts(cars: Driver[]) {
     }
     for (const [i, a] of bodies.entries()) for (let j = i + 1; j < bodies.length; j++) {
       const b = bodies[j];
-      if (!a.active || !b.active || (!a.driver.speed && !b.driver.speed) || a.position.distanceToSquared(b.position) > 12) continue;
+      if (!a.active || !b.active) continue;
+      const moving = a.driver.speed > .02 || b.driver.speed > .02
+        || a.previous.distanceToSquared(a.position) > .00001 || b.previous.distanceToSquared(b.position) > .00001;
+      if (!moving) continue;
+      start.copy(a.previous).sub(b.previous);
+      end.copy(a.position).sub(b.position);
+      if (closestSquared() > (2 * (.52 + hitRadius)) ** 2) continue;
       let hit = false;
       for (const ax of contactOffsets) for (const bx of contactOffsets) {
         start.copy(a.previous).sub(b.previous).addScaledVector(a.beforeForward, ax).addScaledVector(b.beforeForward, -bx);
         end.copy(a.position).sub(b.position).addScaledVector(a.forward, ax).addScaledVector(b.forward, -bx);
-        movement.copy(end).sub(start);
-        const t = Math.max(0, Math.min(1, -start.dot(movement) / Math.max(1e-8, movement.lengthSq())));
-        if (start.addScaledVector(movement, t).lengthSq() < (hitRadius * 2) ** 2) hit = true;
+        if (closestSquared() < (hitRadius * 2) ** 2) hit = true;
       }
       if (!hit) continue;
-      for (const body of [a, b]) if (body.driver.speed > .02) {
+      for (const body of [a, b]) {
         body.driver.crash('Столкновение машин', body.point);
         body.active = false;
       }

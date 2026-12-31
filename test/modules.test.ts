@@ -134,3 +134,19 @@ it('builds the 30 editor modules with one to four parallel rails', async () => {
     }
   }
 });
+
+it('completes the cyclic change while inverted and keeps continuous roll into the internal barrel', () => {
+  const woven = compileLayout({ name: 'Сплетение', lanes: 4, pieces: [stockPiece('wovenLoop')] });
+  for (const [lane, route] of woven.courses.entries()) {
+    const changed = route.points.find(p => p.lane !== lane);
+    expect(changed?.up.y).toBeLessThan(-.25);
+    expect(changed?.position.y).toBeGreaterThan(10);
+  }
+  const combined = compileLayout({ name: 'Общая бочка', lanes: 4, pieces: [stockPiece('mergeTaper')] });
+  const route = combined.courses[0].points;
+  const before = route.filter(p => p.t > .747 && p.t < .759);
+  const after = route.filter(p => p.t >= .759 && p.t < .765);
+  expect(before.every(p => p.up.y < .65)).toBe(true);
+  expect(after.every(p => p.up.y < .65)).toBe(true);
+  expect(before.at(-1)!.up.dot(after[0].up)).toBeGreaterThan(.98);
+});

@@ -82,12 +82,12 @@ function nestedLoop(length: number) {
     if (t <= .15) return new Vector3(0, 0, axis * t / .15);
     if (t >= .85) {
       const exit = (t - .85) / .15;
-      return new Vector3(32 * (1 - smooth(exit)), 0, axis + (length - axis) * exit);
+      return new Vector3(32 * (1 - smooth(exit)), (outer - inner) * (1 - smooth(exit)), axis + (length - axis) * exit);
     }
     const progress = (t - .15) / .70;
     const a = TAU * 2 * progress;
     const r = outer + (inner - outer) * smooth(Math.max(0, Math.min(1, (progress - .29) / .42)));
-    return new Vector3(32 * smooth(progress), r * (1 - Math.cos(a)), axis + r * Math.sin(a));
+    return new Vector3(32 * smooth(progress), outer - r * Math.cos(a), axis + r * Math.sin(a));
   };
   return samplePath(500, path, t => {
     const a = TAU * 2 * Math.max(0, Math.min(1, (t - .15) / .70));
@@ -126,14 +126,16 @@ function mergeTaper(piece: Piece): Sample[] {
     [63, 24, 155], [63, 33, 79], [58, 34, -22], [28, 33, -58], [3, 32, -40], [0, 32, -16]]));
   const bypass = samplePath(759, t => approach.getPoint(t), t => {
     const tangent = approach.getTangent(t);
-    const bank = sign * Math.PI / 3 * Math.sin(Math.PI * t) ** 2;
+    const bank = sign * Math.PI / 3 * smooth(Math.max(0, (t - .88) / .12));
     return new Vector3(0, 1, 0).applyAxisAngle(tangent, bank);
   });
   const inside = new CatmullRomCurve3(vectors([[0, 32, -16], [0, 32, 0], [3, 30, 34], [9, 25, 68], [11, 20, 98],
     [7, 17, 127], [3, 10, 161], [0, 8, 184], [0, 5, 205], [0, 0, 234], [0, 0, 244]]));
   const barrel = samplePath(520, t => inside.getPoint(t), t => {
     const tangent = inside.getTangent(t);
-    const rotation = sign * TAU * smooth(Math.max(0, Math.min(1, (t - .12) / .64)));
+    const turn = TAU * smooth(Math.max(0, Math.min(1, t / .76)));
+    const bank = Math.PI / 3 * (1 - smooth(Math.max(0, (t - .76) / .24)));
+    const rotation = sign * (turn + bank);
     return new Vector3(0, 1, 0).applyAxisAngle(tangent, rotation);
   });
   return [...outer, ...bypass.slice(1), ...barrel.slice(1)];

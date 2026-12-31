@@ -294,18 +294,19 @@ export function compile(pieces: Piece[], inspect = true, width = 1, legacy = fal
       boost: legacy && pieces[point.piece].kind === 'boost' ? 4.5 * Math.sin(Math.PI * point.t) ** 2 : 0,
       gap: !legacy && pieces[point.piece].kind === 'swapJump' && point.t >= .30 && point.t < .70,
       guided: !legacy && ['loop', 'asyncLoop', 'doubleLoop', 'taperLoop', 'swapJump', 'wovenLoop', 'mergeTaper'].includes(pieces[point.piece].kind),
-      airborne: (legacy || !pieces[point.piece].stock) && pieces[point.piece].kind === 'jump' && point.t > .36 && point.t < .48 };
+      airborne: legacy && pieces[point.piece].kind === 'jump' && point.t > .36 && point.t < .48 };
   });
   // Bank the final road frames without feeding the roll back into socket placement.
   for (const [i, point] of points.entries()) {
     const piece = pieces[point.piece];
-    if (!piece.spline) continue;
+    if (!piece.spline || !legacy && piece.kind !== 'bank' && piece.kind !== 'spiral') continue;
     const before = pieces[(point.piece - 1 + pieces.length) % pieces.length];
     const after = pieces[(point.piece + 1) % pieces.length];
     const entry = (closed || point.piece > 0) && before?.spline ? 1 : gradeBlend(Math.min(1, point.t * piece.length / 14));
     const exit = (closed || point.piece < pieces.length - 1) && after?.spline ? 1 : gradeBlend(Math.min(1, (1 - point.t) * piece.length / 14));
     const curvature = point.curvature.dot(point.right);
-    const bankLimit = piece.stock ? (piece.kind === 'bank' || piece.kind === 'spiral' ? .46 : .33) : .46;
+    const bankLimit = !legacy && piece.kind === 'bank' ? Math.PI / 4
+      : piece.stock ? (piece.kind === 'bank' || piece.kind === 'spiral' ? .46 : .33) : .46;
     const helixBlend = piece.kind === 'spiral' && piece.stock
       ? gradeBlend(Math.max(0, Math.min(1, (point.t - .11) * 9, (.89 - point.t) * 9))) : 1;
     const angle = -bankLimit * Math.tanh(curvature * 97) * entry * exit * helixBlend;

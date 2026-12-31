@@ -5,11 +5,11 @@ export const BOOST_SPEED = 200 / 3.6;
 export const BOOST_PHASE = .7;
 export const BOOST_RECHARGE = 1.5;
 
-export function boostPads(layout: Layout, random = Math.random) {
+export function boostPads(layout: Layout, random = Math.random, allowed = (_index: number) => true) {
   const count = layout.lanes ?? 1;
   const choose = (previous: number) => previous < 0 ? Math.floor(random() * count)
     : (previous + 1 + Math.floor(random() * (count - 1))) % count;
-  const pads = layout.pieces.flatMap((part, piece) => part.kind === 'boost'
+  const pads = layout.pieces.flatMap((part, piece) => part.kind === 'boost' && allowed(piece)
     ? [{ piece, lane: choose(-1), remaining: BOOST_PHASE, blue: false }] : []);
   const byPiece = new Map(pads.map(pad => [pad.piece, pad]));
   const occupants = new Map<Driver, number>();

@@ -230,3 +230,20 @@ dialog::backdrop { background: #050d18ad; }
     --map-size: min(var(--map-width), calc(max(54px, 100dvh - 176px) * var(--map-ratio)));
   }
 }
+
+#solo-results {
+  position: absolute;
+  z-index: 1;
+  top: clamp(110px, 23vh, 185px);
+  left: max(12px, env(safe-area-inset-left));
+  width: min(230px, 40vw);
+  margin: 0;
+  padding: .5rem .7rem;
+  list-style: none;
+  border-radius: 8px;
+  background: #101927ec;
+  color: #e8f0f9;
+  font-size: clamp(.68rem, 1.4vw, .9rem);
+}
+#solo-results li + li { margin-top: .24em; }
+#solo-results [data-player] { color: #ffc868; font-weight: 700; }

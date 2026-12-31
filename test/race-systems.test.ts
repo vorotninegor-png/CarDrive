@@ -88,3 +88,25 @@ it('flies through a road gap and lands four cars on their mirrored rails without
   expect(cars.map(car => car.lane)).toEqual([3, 2, 1, 0]);
   expect(cars.every(car => car.state === 'finished' && !car.jumping)).toBe(true);
 });
+
+it('ejects a stationary driver after a swept hit and queues recovery until the rail is free', () => {
+  const net = compileLayout({ name: 'Проверка', pieces: [stockPiece('long')] });
+  const a = new Driver(net.courses[0]), b = new Driver(net.courses[0]), third = new Driver(net.courses[0]);
+  a.state = b.state = third.state = 'driving';
+  a.speed = BOOST_SPEED;
+  b.distance = 6;
+  third.distance = 26;
+  const detect = vehicleContacts([a, b, third]);
+  detect();
+  a.distance = 12;
+  detect();
+  expect(a.state).toBe('crashed');
+  expect(b.state).toBe('crashed');
+  expect(third.state).toBe('driving');
+  third.distance = 0;
+  a.recover();
+  expect(a.state).toBe('crashed');
+  third.distance = 10;
+  a.recover();
+  expect(a.state).toBe('driving');
+});

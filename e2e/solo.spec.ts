@@ -39,8 +39,15 @@ test('finishes a two-lane solo race against a bot with the mini-map enabled', as
       if (document.getElementById('race-banner')!.textContent?.match(/Финиш|Победа/)) window.clearInterval(tick);
     }, 35);
   });
+  await page.keyboard.press('c');
+  await expect(page.locator('#camera')).toHaveText('Первое лицо');
   await expect(page.locator('#laps')).toHaveText('2 / 2', { timeout: 85_000 });
+  await page.keyboard.press('c');
+  await page.keyboard.press('c');
+  await expect(page.locator('#camera')).toHaveText('Камера сзади');
   await expect(page.locator('#lane')).not.toHaveText(firstLane ?? '');
   await expect(page.locator('#race-banner')).toHaveText(/Победа!|Финиш · место/, { timeout: 85_000 });
   await expect(page.locator('#position')).toHaveText(/[12] \/ 2/);
+  await expect(page.locator('#solo-results li')).toHaveCount(2);
+  await expect(page.locator('#solo-results [data-player]')).toContainText('Игрок');
 });
