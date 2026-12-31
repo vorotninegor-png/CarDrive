@@ -208,7 +208,7 @@ export function view(host: HTMLElement) {
     }
     let instance = 0;
     for (let i = chunk.from; i < chunk.to; i += stride) {
-      if (course.points[i].gap) continue;
+      if (course.points[i].gap || course.points[Math.min(i + stride, chunk.to)].gap) continue;
       const kind = layout.pieces[course.points[i].piece].kind;
       if (kind === 'tunnel') {
         const a = course.points[i], b = course.points[Math.min(i + stride, chunk.to)];

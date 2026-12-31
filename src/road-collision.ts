@@ -14,7 +14,7 @@ interface Box {
   openStart: boolean;
   openEnd: boolean;
 }
-export interface Hit { time: number; normal: Vector3; index: number }
+export interface Hit { time: number; normal: Vector3; index: number; rail: number }
 
 export class RoadCollision {
   private readonly grid = new Map<number, number[]>();
@@ -125,7 +125,7 @@ export class RoadCollision {
     const delta = this.delta.copy(to).sub(from);
     const min = this.minimum.copy(from).min(to).addScalar(-1.22);
     const max = this.maximum.copy(from).max(to).addScalar(1.22);
-    let best = 1.0001, index = -1;
+    let best = 1.0001, index = -1, rail = -1;
     const normal = new Vector3();
     this.visited.clear();
     this.walkCells(min, max, key => {
@@ -140,10 +140,11 @@ export class RoadCollision {
           if (t >= best) continue;
           best = t;
           index = box.index;
+          rail = id % 4;
           normal.copy(this.hitNormal);
         }
       }
     });
-    return index < 0 ? undefined : { time: best, normal, index };
+    return index < 0 ? undefined : { time: best, normal, index, rail };
   }
 }

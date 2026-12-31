@@ -33,8 +33,9 @@ export function vehicleContacts(cars: Driver[]) {
       body.beforeForward.copy(body.forward);
       body.point = a;
       body.position.copy(a.position).lerp(b.position, mix).addScaledVector(a.up, .30);
-      if (driver.jumping) body.position.copy(driver.airPosition).addScaledVector(a.up, .19);
-      body.forward.copy(a.forward).lerp(b.forward, mix).normalize();
+      if (driver.jumping) body.position.copy(driver.airPosition).addScaledVector(driver.pose?.up ?? a.up, .19);
+      if (driver.pose) body.forward.copy(driver.pose.forward);
+      else body.forward.copy(a.forward).lerp(b.forward, mix).normalize();
       if (!body.active) { body.previous.copy(body.position); body.beforeForward.copy(body.forward); }
       body.active = true;
     }

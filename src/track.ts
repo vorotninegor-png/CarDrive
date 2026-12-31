@@ -1,5 +1,6 @@
 
 import { CubicBezierCurve3, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
+import { JUMP_LANDING, JUMP_LIP } from './jump';
 import type { WorldSettings, Decoration } from './world-layout';
 import { isTurnModule, moduleShape, turnModules } from './track-shapes';
 
@@ -293,7 +294,7 @@ export function compile(pieces: Piece[], inspect = true, width = 1, legacy = fal
     const curvature = after.forward.clone().sub(before.forward).divideScalar(span);
     return { ...point, s: length, curvature, right: new Vector3().crossVectors(point.up, point.forward).normalize(),
       boost: legacy && pieces[point.piece].kind === 'boost' ? 4.5 * Math.sin(Math.PI * point.t) ** 2 : 0,
-      gap: !legacy && pieces[point.piece].kind === 'swapJump' && point.t >= .30 && point.t < .70,
+      gap: !legacy && pieces[point.piece].kind === 'swapJump' && point.t >= JUMP_LIP && point.t < JUMP_LANDING,
       guided: !legacy && ['loop', 'asyncLoop', 'doubleLoop', 'taperLoop', 'swapJump', 'wovenLoop', 'mergeTaper'].includes(pieces[point.piece].kind),
       airborne: legacy && pieces[point.piece].kind === 'jump' && point.t > .36 && point.t < .48 };
   });

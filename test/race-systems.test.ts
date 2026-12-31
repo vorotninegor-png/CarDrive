@@ -5,6 +5,7 @@ import { vehicleContacts } from '../src/vehicle-contacts';
 import { compileLayout } from '../src/network';
 import { stockPiece } from '../src/stock';
 import { Driver } from '../src/driver';
+import { RoadCollision } from '../src/road-collision';
 import { safeBoost } from '../src/boost-safety';
 
 it('rotates a single active rail at 0.7 seconds and locks the pad for 1.5 seconds after boosting', () => {
@@ -109,4 +110,40 @@ it('ejects a stationary driver after a swept hit and queues recovery until the r
   third.distance = 10;
   a.recover();
   expect(a.state).toBe('driving');
+});
+
+it('conserves horizontal flight velocity and lands across the intended speed range', () => {
+  for (const lanes of [1, 2, 3, 4]) for (const speed of [18, 30, 41.5]) {
+    const net = compileLayout({ name: 'Пролёт', lanes, pieces: [stockPiece('swapJump'), stockPiece('long')] });
+    const routes = net.courses.map(route => ({ ...route, closed: true }));
+    const collision = new RoadCollision(routes);
+    const cars = routes.map((route, rail) => {
+      const driver = new Driver(routes, null, 50, 1, rail, net.permutation, collision);
+      driver.state = 'driving';
+      driver.speed = speed;
+      driver.distance = route.points[route.points.findIndex(point => point.gap) - 3].s;
+      return driver;
+    });
+    const collide = vehicleContacts(cars);
+    const samples = cars.map(() => [] as Vector3[]);
+    for (let frame = 0; frame < 200; frame++) {
+      cars.forEach((car, index) => {
+        car.step({ gas: false, brake: frame % 11 === 5 && car.jumping }, 1 / 120);
+        if (car.jumping) samples[index].push(car.airPosition.clone());
+      });
+      collide();
+      if (samples.every(points => points.length > 10) && cars.every(car => !car.jumping)) break;
+    }
+    cars.forEach((car, index) => {
+      const trail = samples[index];
+      expect(trail.length, lanes + '/' + speed + '/' + index).toBeGreaterThan(10);
+      expect(car.state, car.reason).toBe('driving');
+      expect(car.lane, lanes + '/' + speed + '/' + index + ' flying:' + car.jumping + ' s:' + car.distance).toBe(lanes - 1 - index);
+      const a = trail[3].clone().sub(trail[2]);
+      const b = trail[8].clone().sub(trail[7]);
+      expect(b.x).toBeCloseTo(a.x, 8);
+      expect(b.z).toBeCloseTo(a.z, 8);
+      expect((b.y - a.y) * 120 ** 2 / 5).toBeCloseTo(-10, 6);
+    });
+  }
 });

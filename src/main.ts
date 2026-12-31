@@ -938,7 +938,7 @@ function start() {
     const point = driver.course.points[pointIndex(driver.course, driver.distance)];
     const balance = driver.balance ?? (point && !driver.jumping && driver.state !== 'crashed' ? margin(point, driver.speed, driver.magnet) : null);
     const chance = balance?.atLimit ? riskChances[riskBand(balance.risk)] : 0;
-    find('danger').textContent = driver.state === 'crashed' ? 'Вылет'
+    find('danger').textContent = driver.state === 'crashed' ? 'Вылет' : driver.jumping ? 'Полёт'
       : danger[0] + ' · ' + Math.round(chance * 100) + '%';
     find('danger').style.color = danger[1];
     const forward = find<HTMLProgressElement>('ahead-risk');

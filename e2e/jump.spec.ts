@@ -1,0 +1,27 @@
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { expect, test } from '@playwright/test';
+import { stockPiece } from '../src/stock';
+
+test('flies over an open gap, lands, and continues from the first-person camera', async ({ page }, info) => {
+  await page.goto(pathToFileURL(resolve('CarDrive.html')).href);
+  await page.getByRole('button', { name: 'Сохранённые трассы', exact: true }).click();
+  const corner = stockPiece('flat90');
+  const straight = stockPiece('long');
+  const track = { format: 'cardrive-track-1', name: 'Разрыв трассы', lanes: 1,
+    pieces: [straight, stockPiece('swapJump'), straight, corner, straight, corner, straight, straight, stockPiece('swapJump'), corner, straight, corner] };
+  await page.locator('#file').setInputFiles({
+    name: 'jump.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(track)),
+  });
+  const editor = page.locator('#editor');
+  await editor.getByRole('button', { name: 'Играть', exact: true }).click();
+  await expect(page.locator('#camera')).toHaveText('Камера сзади');
+  await page.keyboard.press('c');
+  await expect(page.locator('#camera')).toHaveText('Первое лицо');
+  await page.keyboard.down('w');
+  await expect(page.locator('#danger')).toHaveText('Полёт', { timeout: 16000 });
+  await page.screenshot({ path: info.outputPath('flight.png') });
+  await expect(page.locator('#danger')).toContainText('Безопасно');
+  await expect(page.locator('#speed')).not.toHaveText('0');
+  await page.keyboard.up('w');
+});

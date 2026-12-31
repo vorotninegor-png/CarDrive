@@ -1,3 +1,4 @@
+import { JUMP_LANDING, jumpProfile } from './jump';
 
 import { Vector3 } from 'three';
 import { conflicts } from './clearance';
@@ -86,16 +87,11 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
       const merge = mergeZone ? Math.min(smooth((point.t - .62) / .085), smooth((1 - point.t) / .057)) : 0;
       if (mergeZone) lateral *= 1 - merge;
       if (!legacyShuffle && kind === 'swapJump') {
-        const flight = Math.max(0, Math.min(1, (point.t - .30) / .40));
-        const spacing = 1 + .26 * (smooth(Math.min(1, point.t / .22)) - smooth(Math.max(0, (point.t - .78) / .22)));
         const exit = switchLane(point.piece, lane);
-        lateral = spacing * (laneOffset(lane, count) * (1 - smooth(flight)) + laneOffset(exit, count) * smooth(flight));
-        const peak = 2.8 + lane * 4.4;
-        const shoulder = Math.min(1, Math.min(point.t, 1 - point.t) / .30);
-        const height = point.t < .30 || point.t > .70 ? peak * shoulder ** 2 * (2.1 - 1.1 * shoulder)
-          : peak * (1 + 1.2 * flight * (1 - flight));
-        position.addScaledVector(point.up, height);
-        if (flight >= .5) nextLane = exit;
+        const shape = jumpProfile(point.t, layout.pieces[point.piece].length, lane, lateral, laneOffset(exit, count));
+        lateral = shape.lateral;
+        position.addScaledVector(point.up, shape.height);
+        if (point.t >= JUMP_LANDING) nextLane = exit;
       }
 
       if (kind === 'asyncLoop' || !legacyShuffle && kind === 'wovenLoop' || (layout.pieces[point.piece].localControls && (kind === 'loop' || legacyShuffle && kind === 'doubleLoop'))) {
