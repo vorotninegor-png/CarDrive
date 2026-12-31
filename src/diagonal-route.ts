@@ -13,7 +13,7 @@ export function diagonalRoute(count: number, level: number, lanes: number, rando
   const snakeCount = 3 + Math.floor(random() * 4);
   const compensation = snakeCount % 2;
   const snake = serpentine ? Array.from({ length: snakeCount + compensation }, (_, i) =>
-    [stockPiece(snakeAngle === 180 ? 'bank180' : 'bank90', i % 2 ? -1 : 1), stockPiece('short')]).flat() : [];
+    [stockPiece(snakeAngle === 180 ? 'bank180' : 'bank90', i % 2 ? 1 : -1), stockPiece('short')]).flat() : [];
   const fixed = 2 * turns.length + 2 + (lanes > 1 ? 2 : 0) + odd * 7 + 2 * snake.length;
   if (count < fixed) return;
   const legs: Piece[][] = turns.map(() => []);

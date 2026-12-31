@@ -134,10 +134,10 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   await editor.getByRole('button', { name: 'Новая трасса' }).click();
   await page.locator('#editor-lanes').selectOption('1');
   for (let i = 0; i < 4; i++) await editor.getByRole('button', { name: 'Средняя прямая', exact: true }).click();
-  await editor.getByRole('button', { name: 'Вертикальный поворот', exact: true }).click();
+  await editor.getByRole('button', { name: 'Вертикальная шпилька', exact: true }).click();
   await expect(page.locator('#piece-length')).toBeDisabled();
   await editor.getByRole('button', { name: 'Раньше ↑' }).click();
-  await expect(editor.getByRole('listbox').locator('option').nth(3)).toHaveText('4. Вертикальный поворот');
+  await expect(editor.getByRole('listbox').locator('option').nth(3)).toHaveText('⚠ 4. Вертикальная шпилька');
   await editor.getByRole('button', { name: 'Повернуть 90°' }).click();
   await editor.getByRole('button', { name: 'Удалить', exact: true }).click();
   await editor.getByRole('button', { name: 'Отменить', exact: true }).click();

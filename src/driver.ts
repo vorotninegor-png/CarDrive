@@ -64,6 +64,7 @@ export class Driver {
     return this.course.points.length ? this.course.points[pointIndex(this.course, this.distance)].lane ?? this.lapLane : this.lapLane;
   }
   private nextRail() { return typeof this.shift === 'number' ? (this.lapLane + this.shift) % this.lanes.length : this.shift[this.lapLane]; }
+  private plannedFlight?: { start: number; end: number; fromY: number; toY: number; time: number };
   isPlannedJump = false;
   get jumping() { return this.airborne || this.isPlannedJump; }
   activateBoost() { this.speed = 200 / 3.6; }
@@ -101,6 +102,7 @@ export class Driver {
       this.fallingVelocity.copy(point.forward).multiplyScalar(this.speed);
     }
     this.airborne = this.isPlannedJump = false;
+    this.plannedFlight = undefined;
   }
 
   step(input: Controls, dt: number) {
@@ -131,7 +133,7 @@ export class Driver {
       this.state = 'driving';
     }
     const point = this.course.points[pointIndex(this.course, this.distance)];
-    if (!this.airborne && !point.airborne && point.up.y > .96 && Math.abs(point.forward.y) < .18 && point.curvature.lengthSq() < .003) {
+    if (!this.jumping && !point.gap && !point.airborne && point.up.y > .96 && Math.abs(point.forward.y) < .18 && point.curvature.lengthSq() < .003) {
       this.checkpoint = this.distance;
     }
 
@@ -148,7 +150,8 @@ export class Driver {
     const oldSpeed = this.speed;
     const traction = point.gap ? 0 : input.brake ? -BRAKE : input.gas && this.speed <= MAX_SPEED ? motor(this.speed) : -.6;
     const acceleration = traction + (point.boost || 0) - G * point.forward.y - DRAG * this.speed ** 2;
-    this.speed = this.airborne ? Math.max(0, Math.min(MAX_SPEED, this.airVelocity.dot(point.forward)))
+    this.speed = this.plannedFlight ? (this.plannedFlight.end - this.plannedFlight.start) / this.plannedFlight.time
+      : this.airborne ? Math.max(0, Math.min(MAX_SPEED, this.airVelocity.dot(point.forward)))
       : Math.max(0, Math.min(Math.max(MAX_SPEED, oldSpeed), this.speed + acceleration * dt));
     const lapDistance = this.course.length;
     this.distance += (oldSpeed + this.speed) * .5 * dt;
@@ -194,14 +197,32 @@ export class Driver {
       }
     }
 
-    const contactPoint = this.course.points[pointIndex(this.course, this.distance)];
+    const contactIndex = pointIndex(this.course, this.distance);
+    const contactPoint = this.course.points[contactIndex];
     this.isPlannedJump = Boolean(contactPoint.gap);
     if (this.isPlannedJump) {
-      const next = this.course.points[pointIndex(this.course, this.distance) + 1] ?? contactPoint;
+      const points = this.course.points;
+      if (!this.plannedFlight) {
+        let landing = contactIndex + 1;
+        while (landing + 1 < points.length && points[landing].gap) landing++;
+        const end = points[landing];
+        const launchSpeed = Math.max(28, Math.min(MAX_SPEED, this.speed));
+        this.plannedFlight = { start: contactPoint.s, end: end.s,
+          fromY: contactPoint.position.y, toY: end.position.y, time: (end.s - contactPoint.s) / launchSpeed };
+        this.freeHeading.copy(contactPoint.forward);
+        this.freeUp.copy(contactPoint.up);
+      }
+      const flight = this.plannedFlight;
+      const next = points[contactIndex + 1] ?? contactPoint;
       const fraction = Math.max(0, Math.min(1, (this.distance - contactPoint.s) / Math.max(.001, next.s - contactPoint.s)));
-      this.airPosition.copy(contactPoint.position).lerp(next.position, fraction).addScaledVector(contactPoint.up, .11);
-      this.airVelocity.copy(contactPoint.forward).multiplyScalar(this.speed);
-    }
+      const phase = Math.max(0, Math.min(1, (this.distance - flight.start) / (flight.end - flight.start)));
+      const t = phase * flight.time;
+      const liftSpeed = (flight.toY - flight.fromY) / flight.time + G * flight.time / 2;
+      this.airPosition.copy(contactPoint.position).lerp(next.position, fraction);
+      this.airPosition.y = flight.fromY + liftSpeed * t - G * t ** 2 / 2 + .11;
+      this.airVelocity.copy(contactPoint.forward).multiplyScalar((flight.end - flight.start) / flight.time);
+      this.airVelocity.y = liftSpeed - G * t;
+    } else this.plannedFlight = undefined;
     const actual = margin(contactPoint, this.speed, this.magnet);
     this.balance = this.jumping ? null : actual;
     const measured = this.jumping ? 0 : actual.risk;

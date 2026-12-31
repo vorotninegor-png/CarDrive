@@ -71,15 +71,20 @@ it('flies through a road gap and lands four cars on their mirrored rails without
   });
   const collide = vehicleContacts(cars);
   const seen = new Set<number>();
+  const airSamples: number[] = [];
   for (let frame = 0; frame < 1800 && cars.some(car => car.state !== 'finished'); frame++) {
     for (const [i, car] of cars.entries()) {
       car.step({ gas: car.speed < 22, brake: car.speed > 22.5 }, 1 / 120);
       if (car.jumping) seen.add(i);
     }
+    if (cars[0].jumping) airSamples.push(cars[0].airPosition.y);
     collide();
     if (cars.some(car => car.state === 'crashed')) throw Error('Столкновение при прыжке');
   }
   expect(seen.size).toBe(4);
+  expect(airSamples.length).toBeGreaterThan(16);
+  const middle = Math.floor(airSamples.length / 2);
+  expect((airSamples[middle + 1] - 2 * airSamples[middle] + airSamples[middle - 1]) * 120 ** 2).toBeCloseTo(-10, 2);
   expect(cars.map(car => car.lane)).toEqual([3, 2, 1, 0]);
   expect(cars.every(car => car.state === 'finished' && !car.jumping)).toBe(true);
 });

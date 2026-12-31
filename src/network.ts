@@ -90,7 +90,7 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
         const spacing = 1 + .26 * (smooth(Math.min(1, point.t / .22)) - smooth(Math.max(0, (point.t - .78) / .22)));
         const exit = switchLane(point.piece, lane);
         lateral = spacing * (laneOffset(lane, count) * (1 - smooth(flight)) + laneOffset(exit, count) * smooth(flight));
-        const peak = 2.8 + lane * 2.05;
+        const peak = 2.8 + lane * 3.25;
         const shoulder = Math.min(1, Math.min(point.t, 1 - point.t) / .30);
         const height = point.t < .30 || point.t > .70 ? peak * shoulder ** 2 * (2.1 - 1.1 * shoulder)
           : peak * (1 + 1.2 * flight * (1 - flight));

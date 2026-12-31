@@ -106,3 +106,31 @@ it('builds angular short routes and closed long routes without changing the piec
     expect(layout.pieces).toHaveLength(size);
   }
 });
+
+it('generates both types of serpentine from banked modules on a closed track', async () => {
+  const { buildTrack } = await import('../src/generator');
+  const found = new Set<string>();
+  for (let seed = 120; seed < 144 && found.size < 2; seed++) {
+    const { layout, network } = buildTrack(86, 9, 2, 80, seed);
+    expect(network.closed, network.issue).toBe(true);
+    for (const kind of ['bank90', 'bank180'] as const) {
+      const corners = layout.pieces.filter(piece => piece.kind === kind);
+      if (corners.length >= 6 && corners.some(p => p.angle < 0) && corners.some(p => p.angle > 0)) found.add(kind);
+    }
+  }
+  expect([...found].sort()).toEqual(['bank180', 'bank90']);
+}, 15000);
+
+it('builds the 30 editor modules with one to four parallel rails', async () => {
+  const { editorPalette } = await import('../src/track');
+  expect(new Set(editorPalette).size).toBe(30);
+  for (const kind of editorPalette) for (const lanes of [1, 2, 3, 4]) {
+    if (kind === 'shuffle' && lanes === 1) continue;
+    const net = compileLayout({ name: kind, lanes, pieces: [stockPiece(kind)] });
+    expect(net.problems.size, kind + ' ' + lanes).toBe(0);
+    for (const route of net.courses) {
+      expect(route.length).toBeGreaterThan(0);
+      expect(route.points.every(p => Number.isFinite(p.position.lengthSq()) && p.up.lengthSq() > .99), kind).toBe(true);
+    }
+  }
+});

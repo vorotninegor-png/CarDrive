@@ -33,7 +33,7 @@ export interface Piece {
 export interface Layout { name: string; pieces: Piece[]; lanes?: number; board?: [number, number]; world?: WorldSettings; decorations?: Decoration[] }
 export const palette = (Object.keys(kinds) as Kind[]).slice(0, 20);
 export const generatorPalette: Kind[] = [...palette, 'swapJump', 'wovenLoop', 'taperLoop', 'mergeTaper'];
-export const editorPalette = [...palette, 'flat45', 'flat90', 'flat135', 'flat180', 'bank45', 'bank90', 'bank135', 'bank180', 'verticalHairpin', 'taperLoop', 'swapJump', 'wovenLoop', 'mergeTaper'] as const;
+export const editorPalette: Kind[] = [...palette.filter(kind => kind !== 'turn' && kind !== 'bank' && kind !== 'vertical'), 'flat45', 'flat90', 'flat135', 'flat180', 'bank45', 'bank90', 'bank135', 'bank180', 'verticalHairpin', 'taperLoop', 'swapJump', 'wovenLoop', 'mergeTaper'];
 export const defaultPiece = (kind: Kind): Piece => ({
   kind,
   length: ({ short: 5, straight: 10, long: 24, jump: 24, bridge: 38, spiral: 39, shuffle: 54,
