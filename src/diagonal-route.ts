@@ -1,17 +1,20 @@
 import { stockPiece } from './stock';
+import type { TurnModule } from './track-shapes';
 import type { Piece } from './track';
 
 // Opposite headings receive equal socket lengths. The order and types of
 // straight-span modules can vary independently without changing closure.
 export function diagonalRoute(count: number, level: number, lanes: number, random: () => number, serpentine = false): Piece[] | undefined {
-  const turns = [45, -45, 45, 45, 45, 45];
+  const turns = count < 20 ? (random() < .5 ? [45, 135] : [135, 45])
+    : count < 36 || level <= 4 ? [45, 45, 90]
+    : random() < .42 ? [135, -90, 45, 90] : [45, -45, 45, 45, 45, 45];
   const odd = count % 2;
   const snakeAngle = level >= 9 && random() < .5 ? 180 : 90;
   const snakeCount = 3 + Math.floor(random() * 4);
   const compensation = snakeCount % 2;
   const snake = serpentine ? Array.from({ length: snakeCount + compensation }, (_, i) =>
     [stockPiece(snakeAngle === 180 ? 'bank180' : 'bank90', i % 2 ? -1 : 1), stockPiece('short')]).flat() : [];
-  const fixed = 12 + 2 + (lanes > 1 ? 2 : 0) + odd * 7 + 2 * snake.length;
+  const fixed = 2 * turns.length + 2 + (lanes > 1 ? 2 : 0) + odd * 7 + 2 * snake.length;
   if (count < fixed) return;
   const legs: Piece[][] = turns.map(() => []);
   const opposite: Piece[][] = turns.map(() => []);
@@ -35,7 +38,8 @@ export function diagonalRoute(count: number, level: number, lanes: number, rando
   const bank = turns.map(() => random() < Math.min(.8, level / 12));
   const result = [...legs, ...opposite].flatMap((leg, index) => {
     const corner = index % turns.length;
-    return [...leg, stockPiece(bank[corner] ? 'bank45' : 'flat45', Math.sign(turns[corner]))];
+    const type = (bank[corner] ? 'bank' : 'flat') + Math.abs(turns[corner]);
+    return [...leg, stockPiece(type as TurnModule, Math.sign(turns[corner]))];
   });
   const start = result.findIndex(piece => piece.kind === 'start');
   return result.slice(start).concat(result.slice(0, start));

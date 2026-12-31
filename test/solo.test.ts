@@ -37,7 +37,7 @@ it('puts one flat crossing before the finish and cycles through every lane', () 
         expect(point.up.y).toBeCloseTo(1);
       }
     }
-    expect(compileLayout({ ...layout, pieces: [stockPiece('shuffle'), ...layout.pieces] }).issue).toContain('одно перемешивание');
+    expect(compileLayout({ ...layout, pieces: [layout.pieces[0], stockPiece('shuffle'), ...layout.pieces.slice(1)] }).issue).toContain('одно перемешивание');
   }
   expect(buildTrack(28, 3, 1, 50, 6187).layout.pieces.some(p => p.kind === 'shuffle')).toBe(false);
 });

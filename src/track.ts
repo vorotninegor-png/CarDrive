@@ -1,7 +1,7 @@
 
 import { CubicBezierCurve3, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
 import type { WorldSettings, Decoration } from './world-layout';
-import { moduleShape } from './track-shapes';
+import { isTurnModule, moduleShape } from './track-shapes';
 
 export const MIN_PIECES = 8;
 export const MAX_PIECES = 2500;
@@ -109,7 +109,7 @@ function evaluate(piece: Piece, frame: Frame, index: number, width: number, lega
   const right = new Vector3().crossVectors(frame.up, frame.forward);
   const transform = new Quaternion().setFromRotationMatrix(new Matrix4().makeBasis(right, frame.up, frame.forward))
     .multiply(new Quaternion().setFromAxisAngle(FORWARD, piece.rotation * Math.PI / 180));
-  const shape = !legacy && moduleShape(piece, width);
+  const shape = (!legacy || isTurnModule(piece.kind)) && moduleShape(piece, width);
   if (shape) return shape.map((sample, j) => ({
     position: sample.position.applyQuaternion(transform).add(frame.position),
     forward: sample.forward.applyQuaternion(transform),

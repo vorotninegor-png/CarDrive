@@ -328,7 +328,7 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
   for (let attempt = 0; attempt < 30; attempt++) {
     yield attempt + 1;
     const random = makeRandom(seed + attempt * 4099);
-    if (!legacyShuffle && !required.size && level >= 5 && count >= 24 && count <= 1000 && attempt < 4) {
+    if (!legacyShuffle && !required.size && (level >= 5 || count < 60) && attempt < 4) {
       const randomRoute = seed + attempt * 4099;
       const routes = [diagonalRoute(count, level, lanes, makeRandom(randomRoute))];
       if (level >= 7 && count >= 42 && count <= 200) routes.unshift(diagonalRoute(count, level, lanes, makeRandom(randomRoute), true));
@@ -356,6 +356,7 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
       shape = { points: [[0, 0], [0, side], [CUTS, side], [CUTS, 0]], crossing: -1 };
     }
     if (!shape || shape.crossing >= 0 && !choices.includes('bridge')) continue;
+    if (!legacyShuffle && random() < .5) shape = { ...shape, points: shape.points.map(([x, z]) => [-x, z]) };
     const features = new Map<number, Kind>();
     if (shape.crossing === 13) {
       if (safe.includes('spiral')) features.set(0, 'spiral');

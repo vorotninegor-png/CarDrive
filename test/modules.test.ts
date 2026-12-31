@@ -52,8 +52,8 @@ it('repeats a seeded asymmetrical route with real diagonal headings and both dir
     const { layout, network } = buildTrack(count, 7, 4, 75, seed);
     expect(network.closed, network.issue).toBe(true);
     expect(layout.pieces).toHaveLength(count);
-    expect(layout.pieces.some(piece => piece.angle === -45)).toBe(true);
-    expect(layout.pieces.some(piece => piece.angle === 45)).toBe(true);
+    expect(layout.pieces.some(piece => piece.angle === -45 || piece.angle === -90)).toBe(true);
+    expect(layout.pieces.some(piece => piece.angle === 45 || piece.angle === 135)).toBe(true);
     expect(network.base.points.some(p => Math.abs(Math.abs(p.forward.x) - Math.SQRT1_2) < .001)).toBe(true);
     expect(buildTrack(count, 7, 4, 75, seed).layout).toEqual(layout);
   }
@@ -95,3 +95,14 @@ it('generates the special swap elements without losing the full rail cycle', asy
     expect(visited.size).toBe(4);
   }
 }, 15000);
+
+it('builds angular short routes and closed long routes without changing the piece count', async () => {
+  const { buildTrack } = await import('../src/generator');
+  const short = buildTrack(8, 2, 4, 65, 900);
+  expect(short.layout.pieces.some(piece => piece.kind === 'flat135' || piece.kind === 'bank135')).toBe(true);
+  for (const [size, difficulty, seed] of [[8, 2, 900], [9, 4, 177], [1000, 7, 42], [2500, 10, 178]]) {
+    const { network, layout } = buildTrack(size, difficulty, 4, 65, seed);
+    expect(network.closed, network.issue).toBe(true);
+    expect(layout.pieces).toHaveLength(size);
+  }
+});
