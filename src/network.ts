@@ -1,4 +1,5 @@
 import { JUMP_LANDING, jumpProfile } from './jump';
+import { mergeWidth } from './track-shapes';
 
 import { Vector3 } from 'three';
 import { conflicts } from './clearance';
@@ -83,8 +84,9 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
         if (point.t < .5) nextLane = lane;
       }
 
-      const mergeZone = !legacyShuffle && kind === 'mergeTaper' && point.t > .62;
-      const merge = mergeZone ? Math.min(smooth((point.t - .62) / .085), smooth((1 - point.t) / .057)) : 0;
+      const merge = !legacyShuffle && (kind === 'mergeTaper' || kind === 'mergeTaperTurn')
+        ? mergeWidth(point.t, kind === 'mergeTaperTurn') : 0;
+      const mergeZone = merge > 0;
       if (mergeZone) lateral *= 1 - merge;
       if (!legacyShuffle && kind === 'swapJump') {
         const exit = switchLane(point.piece, lane);

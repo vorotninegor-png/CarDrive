@@ -15,7 +15,8 @@ export const kinds = {
   boost: 'Ускоритель', tunnel: 'Тоннель', bank: 'Наклонный вираж',
   flat45: 'Плоский поворот 45°', flat90: 'Плоский поворот 90°', flat135: 'Плоский поворот 135°', flat180: 'Плоский поворот 180°',
   bank45: 'Наклонный поворот 45°', bank90: 'Наклонный поворот 90°', bank135: 'Наклонный поворот 135°', bank180: 'Наклонный поворот 180°',
-  verticalHairpin: 'Вертикальная шпилька', taperLoop: 'Сужающаяся боковая спираль', swapJump: 'Трамплин с перемешиванием', wovenLoop: 'Асинхронная петля с перемешиванием', mergeTaper: 'Спираль с объединением и внутренней бочкой',
+  verticalHairpin: 'Вертикальная шпилька', taperLoop: 'Сужающаяся боковая спираль', swapJump: 'Трамплин с перемешиванием', wovenLoop: 'Асинхронная петля с перемешиванием', mergeTaper: 'Спираль с прямым входом и бочкой',
+  mergeTaperTurn: 'Спираль с поворотом и бочкой', doubleLoopExit: 'Вложенная двойная петля с виражом',
   climb: 'Плавный подъём', descent: 'Плавный спуск', steepClimb: 'Крутой подъём', steepDescent: 'Крутой спуск',
   riseTurn: 'Поворот с набором высоты', fallTurn: 'Поворот со снижением высоты',
   raisedSpan: 'Прямая на верхнем уровне', levelLink: 'Переход между уровнями', join: 'Замыкание',
@@ -36,8 +37,8 @@ export interface Piece {
 }
 export interface Layout { name: string; pieces: Piece[]; lanes?: number; board?: [number, number]; world?: WorldSettings; decorations?: Decoration[] }
 export const palette = (Object.keys(kinds) as Kind[]).slice(0, 20);
-export const generatorPalette: Kind[] = [...palette.filter(kind => kind !== 'turn' && kind !== 'bank' && kind !== 'vertical'),
-  'swapJump', 'wovenLoop', 'taperLoop', 'mergeTaper', ...Object.keys(turnModules) as Kind[], 'verticalHairpin', ...Object.keys(elevationModules) as Kind[]];
+export const generatorPalette: Kind[] = [...palette.filter(kind => kind !== 'turn' && kind !== 'bank' && kind !== 'vertical' && kind !== 'doubleLoop'),
+  'swapJump', 'wovenLoop', 'taperLoop', 'mergeTaper', 'mergeTaperTurn', 'doubleLoopExit', ...Object.keys(turnModules) as Kind[], 'verticalHairpin', ...Object.keys(elevationModules) as Kind[]];
 export const editorPalette = generatorPalette;
 export const defaultPiece = (kind: Kind): Piece => ({
   kind,
@@ -298,7 +299,9 @@ export function compile(pieces: Piece[], inspect = true, width = 1, legacy = fal
     return { ...point, s: length, curvature, right: new Vector3().crossVectors(point.up, point.forward).normalize(),
       boost: legacy && pieces[point.piece].kind === 'boost' ? 4.5 * Math.sin(Math.PI * point.t) ** 2 : 0,
       gap: !legacy && pieces[point.piece].kind === 'swapJump' && point.t >= JUMP_LIP && point.t < JUMP_LANDING,
-      guided: !legacy && ['loop', 'asyncLoop', 'doubleLoop', 'taperLoop', 'swapJump', 'wovenLoop', 'mergeTaper'].includes(pieces[point.piece].kind),
+      guided: !legacy && ['loop', 'asyncLoop', 'doubleLoop', 'taperLoop', 'swapJump', 'wovenLoop', 'mergeTaper'].includes(pieces[point.piece].kind)
+        || !legacy && (pieces[point.piece].kind === 'mergeTaperTurn' && point.t > .354
+          || pieces[point.piece].kind === 'doubleLoopExit' && point.t < .63),
       airborne: legacy && pieces[point.piece].kind === 'jump' && point.t > .36 && point.t < .48 };
   });
   // Bank the final road frames without feeding the roll back into socket placement.

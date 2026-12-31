@@ -2,7 +2,7 @@ import { stockPiece, straightUnits } from './stock';
 import type { Kind, Piece } from './track';
 import { elevationModules, isElevationModule, oppositeGrade, type TurnModule } from './track-shapes';
 
-export const routeTurns: Kind[] = ['flat45', 'flat90', 'flat135', 'flat180', 'bank45', 'bank90', 'bank135', 'bank180', 'verticalHairpin', 'riseTurn', 'fallTurn'];
+export const routeTurns: Kind[] = ['flat45', 'flat90', 'flat135', 'flat180', 'bank45', 'bank90', 'bank135', 'bank180', 'verticalHairpin', 'riseTurn', 'fallTurn', 'mergeTaperTurn', 'doubleLoopExit'];
 export function catalogRoute(count: number, lanes: number, required: ReadonlySet<Kind>, random: () => number) {
   const selected = [...required].filter(kind => routeTurns.includes(kind) || kind === 'hairpin');
   const winding = random() < .5 ? -1 : 1;

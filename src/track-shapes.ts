@@ -20,11 +20,10 @@ const TAU = Math.PI * 2;
 const smooth = (t: number) => t * t * t * (10 + t * (-15 + 6 * t));
 
 type Sample = { position: Vector3; forward: Vector3; up: Vector3 };
-function turn(piece: Piece, width: number): Sample[] {
+function turn(piece: Piece, width: number, ramp = 20): Sample[] {
   const sign = Math.sign(piece.angle) || 1;
   const angle = turnModules[piece.kind as TurnModule] * Math.PI / 180;
   const radius = Math.max(19 + width * 2.3, piece.radius ?? 28);
-  const ramp = 20;
   const arc = radius * angle;
   const length = 2 * ramp + arc;
   const steps = Math.ceil(length / .38);
@@ -41,7 +40,7 @@ function turn(piece: Piece, width: number): Sample[] {
       position.z += (Math.cos(a) + 4 * Math.cos(m) + Math.cos(theta)) * (s - previous) / 6;
     }
     const forward = new Vector3(Math.sin(theta), 0, Math.cos(theta));
-    const roll = banked ? -sign * Math.PI / 4 * smooth(Math.min(1, s / ramp, (length - s) / ramp)) : 0;
+    const roll = banked ? -sign * (piece.bank ?? 45) * Math.PI / 180 * smooth(Math.min(1, s / ramp, (length - s) / ramp)) : 0;
     return { position: position.clone(), forward, up: new Vector3(0, 1, 0).applyAxisAngle(forward, roll) };
   });
 }
@@ -133,57 +132,120 @@ function nestedLoop(length: number) {
   });
 }
 
-function taper(piece: Piece) {
-  const sign = Math.sign(piece.angle) || 1;
-  const phase = (t: number) => {
-    const lead = .08;
-    if (t < lead) return t * t / (2 * lead * (1 - lead));
-    if (t > 1 - lead) return 1 - (1 - t) ** 2 / (2 * lead * (1 - lead));
-    return (t - lead / 2) / (1 - lead);
-  };
-  return samplePath(880, t => {
-    const turns = phase(t) * 4;
-    const a = TAU * turns;
-    const taper = Math.max(0, Math.min(3, turns - .5));
-    const ring = Math.floor(taper);
-    const radius = 32 - 8 * (ring + smooth(taper - ring));
-    const offset = sign * 11 * Math.sin(Math.PI * t) ** 2;
-    return new Vector3(offset + sign * radius * Math.sin(a), radius * (1 - Math.cos(a)), piece.length * t);
+const coilAxis = 44;
+const coilRadius = 27;
+const coilPitch = 10.8;
+const coilOuterSamples = 820;
+const coilApproachSamples = 245;
+const coilBarrelSamples = 255;
+const coilExitSamples = 120;
+
+function easedPitch(turns: number, total: number) {
+  if (turns < .20) return turns * smooth(turns / .20);
+  if (turns > total - .20) return total - (total - turns) * smooth((total - turns) / .20);
+  return turns;
+}
+
+function coil(steps: number): Sample[] {
+  return samplePath(steps, t => {
+    if (t < .07) return new Vector3(0, 0, coilAxis * t / .07);
+    const turns = (t - .07) / .93 * 4;
+    const ring = Math.min(3, Math.floor(turns));
+    const phase = turns - ring;
+    const shift = ring === 3 ? 0 : smooth(Math.max(0, (phase - .76) / .24));
+    const radius = coilRadius * (1 - .25 * (ring + shift));
+    const a = TAU * phase;
+    return new Vector3(-coilPitch * easedPitch(turns, 4), radius * (1 - Math.cos(a)), coilAxis + radius * Math.sin(a));
   }, t => {
-    const a = TAU * phase(t) * 4;
-    return new Vector3(-sign * Math.sin(a), Math.cos(a), 0);
+    const a = TAU * Math.max(0, (t - .07) / .93) * 4;
+    return new Vector3(0, Math.cos(a), -Math.sin(a));
   });
 }
 
-function mergeTaper(piece: Piece): Sample[] {
+function spiralSection(rows: number[][], steps: number, roll: (t: number) => number) {
+  const curve = new CatmullRomCurve3(rows.map(row => new Vector3(...row)));
+  return Array.from({ length: steps + 1 }, (_, index) => {
+    const t = index / steps;
+    const forward = curve.getTangent(t);
+    const up = new Vector3(0, 1, 0).applyAxisAngle(forward, roll(t));
+    up.addScaledVector(forward, -up.dot(forward)).normalize();
+    return { position: curve.getPoint(t), forward, up };
+  });
+}
+
+function taper(outlet: number): Sample[] {
+  const x = -4 * coilPitch;
+  const exit = samplePath(210, t => new Vector3(x * (1 - smooth(t)), 0, coilAxis + (outlet - coilAxis) * t),
+    () => new Vector3(0, 1, 0));
+  return [...coil(760), ...exit.slice(1)];
+}
+
+export function mergeWidth(t: number, turned: boolean) {
+  const entrySamples = turned ? spiralTurnSteps : 0;
+  const sample = t * (entrySamples + coilOuterSamples + coilApproachSamples + coilBarrelSamples + coilExitSamples) - entrySamples;
+  const merge = smooth(Math.max(0, Math.min(1, (sample - coilOuterSamples - 25) / 135)));
+  const split = smooth(Math.max(0, Math.min(1, (sample - coilOuterSamples - coilApproachSamples - coilBarrelSamples - 12) / 100)));
+  return merge * (1 - split);
+}
+
+function mergeTaper(outlet: number) {
+  const x = -4 * coilPitch;
+  const beginRoll = -(Math.PI / 3);
+  const approach = spiralSection([[x, 0, coilAxis], [x, 0, 78], [-25, 6, 103], [4, 16, 120],
+    [35, 25, 102], [44, 27, 76], [38, 27, 55], [28, 27, coilAxis], [16, 27, coilAxis]],
+    coilApproachSamples, t => beginRoll * smooth(Math.max(0, (t - .68) / .32)));
+  const barrel = spiralSection([[16, 27, coilAxis], [0, 27, coilAxis], [-coilPitch, 20.25, coilAxis],
+    [-2 * coilPitch, 13.5, coilAxis], [-3 * coilPitch, 6.75, coilAxis], [x, 6.75, coilAxis], [x - 12, 5, coilAxis],
+    [x - 24, 2, 52], [x - 28, 0, 68], [x - 28, 0, 83]], coilBarrelSamples, t => {
+    const twist = -TAU * smooth(Math.max(0, Math.min(1, (t - .065) / .57)));
+    return twist + beginRoll * (1 - smooth(Math.max(0, (t - .66) / .34)));
+  });
+  const exit = spiralSection([[x - 28, 0, 83], [x - 28, 0, 102], [x - 23, 0, 125],
+    [-20, 0, outlet - 44], [-2, 0, outlet - 24], [0, 0, outlet - 10], [0, 0, outlet]], coilExitSamples, () => 0);
+  exit[exit.length - 1].forward.set(0, 0, 1);
+  exit[exit.length - 1].up.set(0, 1, 0);
+  return [...coil(coilOuterSamples), ...approach.slice(1), ...barrel.slice(1), ...exit.slice(1)];
+}
+
+const spiralTurnRadius = 142;
+const spiralTurnRamp = 36;
+const spiralTurnSteps = Math.ceil((2 * spiralTurnRamp + spiralTurnRadius * Math.PI / 2) / .38);
+function turningSpiral(piece: Piece, width: number) {
+  const lead = turn({ ...piece, kind: 'bank90', radius: spiralTurnRadius, bank: 18 }, width, spiralTurnRamp);
+  const { position, forward } = lead[lead.length - 1];
+  const yaw = Math.atan2(forward.x, forward.z);
+  const y = new Vector3(0, 1, 0);
+  const core = mergeTaper(piece.length);
+  return [...lead, ...core.slice(1).map(point => ({
+    position: point.position.applyAxisAngle(y, yaw).add(position),
+    forward: point.forward.applyAxisAngle(y, yaw), up: point.up.applyAxisAngle(y, yaw),
+  }))];
+}
+
+function nestedExit(piece: Piece, width: number) {
+  const axis = 41, outer = 22, inner = 12, spacing = 11;
   const sign = Math.sign(piece.angle) || 1;
-  const outer = taper({ ...piece, length: 184 });
-  const vectors = (rows: number[][]) => rows.map(([x, y, z]) => new Vector3(x * sign, y, z));
-  // Return outside the coil, then enter its centre from beyond the large ring.
-  const approach = new CatmullRomCurve3(vectors([[0, 0, 184], [0, 0, 205], [26, 5, 235], [59, 9, 215],
-    [63, 24, 155], [63, 33, 79], [58, 34, -22], [28, 33, -58], [3, 32, -40], [0, 32, -16]]));
-  const bypass = samplePath(759, t => approach.getPoint(t), t => {
-    const tangent = approach.getTangent(t);
-    const bank = sign * Math.PI / 3 * smooth(Math.max(0, (t - .88) / .12));
-    return new Vector3(0, 1, 0).applyAxisAngle(tangent, bank);
-  });
-  const inside = new CatmullRomCurve3(vectors([[0, 32, -16], [0, 32, 0], [3, 30, 34], [9, 25, 68], [11, 20, 98],
-    [7, 17, 127], [3, 10, 161], [0, 8, 184], [0, 5, 205], [0, 0, 234], [0, 0, 244]]));
-  const barrel = samplePath(520, t => inside.getPoint(t), t => {
-    const tangent = inside.getTangent(t);
-    const turn = TAU * smooth(Math.max(0, Math.min(1, t / .76)));
-    const bank = Math.PI / 3 * (1 - smooth(Math.max(0, (t - .76) / .24)));
-    const rotation = sign * (turn + bank);
-    return new Vector3(0, 1, 0).applyAxisAngle(tangent, rotation);
-  });
-  return [...outer, ...bypass.slice(1), ...barrel.slice(1)];
+  const lead = samplePath(115, t => new Vector3(0, 0, axis * t), () => new Vector3(0, 1, 0));
+  const loops = samplePath(650, t => {
+    const blend = smooth(Math.max(0, Math.min(1, (t - .40) / .22)));
+    const r = outer + (inner - outer) * blend;
+    const a = TAU * 2 * t;
+    return new Vector3(sign * spacing * easedPitch(t * 2, 2), outer - r * Math.cos(a), axis + r * Math.sin(a));
+  }, t => new Vector3(0, Math.cos(TAU * 2 * t), -Math.sin(TAU * 2 * t)));
+  const outlet = samplePath(154, t =>
+    new Vector3(sign * spacing * 2, (outer - inner) * (1 - smooth(t)), axis + 95 * t), () => new Vector3(0, 1, 0));
+  const nose = outlet[outlet.length - 1].position;
+  const corner = turn({ ...piece, kind: 'bank90', radius: 70, bank: 60 }, width, 67);
+  corner.forEach(point => point.position.add(nose));
+  return [...lead, ...loops.slice(1), ...outlet.slice(1), ...corner.slice(1)];
 }
-
 export function moduleShape(piece: Piece, width: number): Sample[] | undefined {
   if (isTurnModule(piece.kind)) return turn(piece, width);
   if (piece.stock && isElevationModule(piece.kind)) return elevation(piece, width);
   if (piece.kind === 'verticalHairpin') return verticalHairpin(Math.sign(piece.angle) || 1);
   if (piece.kind === 'doubleLoop') return nestedLoop(piece.length);
-  if (piece.kind === 'taperLoop') return taper(piece);
-  if (piece.kind === 'mergeTaper') return mergeTaper(piece);
+  if (piece.kind === 'taperLoop') return taper(piece.length);
+  if (piece.kind === 'mergeTaper') return mergeTaper(piece.length);
+  if (piece.kind === 'mergeTaperTurn') return turningSpiral(piece, width);
+  if (piece.kind === 'doubleLoopExit') return nestedExit(piece, width);
 }

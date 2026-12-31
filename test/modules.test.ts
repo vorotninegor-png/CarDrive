@@ -1,3 +1,4 @@
+import { Vector3 } from 'three';
 import { expect, it } from 'vitest';
 import { Driver } from '../src/driver';
 import { MAX_SPEED, margin } from '../src/dynamics';
@@ -73,7 +74,8 @@ it('merges four rails into one inside the coil and restores the original four ex
   const net = compileLayout({ name: 'Бочка', lanes: 4, pieces: [stockPiece('mergeTaper'), stockPiece('straight')] });
   expect(net.permutation).toEqual([0, 1, 2, 3]);
   expect(net.problems.size).toBe(0);
-  const index = net.courses[0].points.findIndex(p => p.merged && p.up.y < -.90);
+  const index = net.courses[0].points.findIndex(p => p.merged
+    && p.up.dot(new Vector3(0, 1, 0).addScaledVector(p.forward, -p.forward.y).normalize()) < -.98);
   expect(index).toBeGreaterThan(0);
   const core = net.courses[0].points[index];
   expect(core.position.z).toBeGreaterThan(0);
@@ -121,9 +123,9 @@ it('generates both types of serpentine from banked modules on a closed track', a
   expect([...found].sort()).toEqual(['bank180', 'bank90']);
 }, 15000);
 
-it('builds the 38 editor modules with one to four parallel rails', async () => {
+it('builds the 39 editor modules with one to four parallel rails', async () => {
   const { editorPalette } = await import('../src/track');
-  expect(new Set(editorPalette).size).toBe(38);
+  expect(new Set(editorPalette).size).toBe(39);
   for (const kind of editorPalette) for (const lanes of [1, 2, 3, 4]) {
     if (kind === 'shuffle' && lanes === 1) continue;
     const net = compileLayout({ name: kind, lanes, pieces: [stockPiece(kind)] });
@@ -150,3 +152,43 @@ it('completes the cyclic change while inverted and keeps continuous roll into th
   expect(after.every(p => p.up.y < .65)).toBe(true);
   expect(before.at(-1)!.up.dot(after[0].up)).toBeGreaterThan(.98);
 });
+
+it('checks both compact barrel entries and the banked nested exit on every width', async () => {
+  const { buildTrack } = await import('../src/generator');
+  for (const kind of ['mergeTaper', 'mergeTaperTurn', 'doubleLoopExit'] as const) {
+    for (const lanes of [1, 2, 3, 4]) {
+      const net = compileLayout({ name: kind, lanes, pieces: [stockPiece(kind)] });
+      expect(net.problems.size, kind + '/' + lanes).toBe(0);
+      const end = net.base.points.at(-1)!;
+      expect(end.forward.x).toBeCloseTo(kind === 'mergeTaper' ? 0 : 1, 6);
+      expect(end.up.y).toBeCloseTo(1, 6);
+      if (kind === 'doubleLoopExit') {
+        const corner = net.base.points.filter(p => p.t > .70 && p.forward.x > .03 && p.forward.z > .03);
+        expect(Math.min(...corner.map(p => p.up.y))).toBeCloseTo(.5, 3);
+        expect(net.base.points.filter(p => p.guided && p.up.y < -.95).length).toBeGreaterThan(50);
+        continue;
+      }
+      for (const rail of net.courses) {
+        if (kind === 'mergeTaperTurn') {
+          expect(rail.points.filter(p => p.t < .34).every(p => margin(p, MAX_SPEED, 0).excess <= 0)).toBe(true);
+        }
+        const rolls = rail.points.filter(p => p.merged).map(p => {
+          const vertical = new Vector3(0, 1, 0).addScaledVector(p.forward, -p.forward.y).normalize();
+          const side = new Vector3().crossVectors(vertical, p.forward).normalize();
+          return Math.atan2(p.up.dot(side), p.up.dot(vertical));
+        });
+        expect(rolls.length).toBeGreaterThan(100);
+        let sum = 0;
+        for (let i = 1; i < rolls.length; i++) {
+          const delta = Math.atan2(Math.sin(rolls[i] - rolls[i - 1]), Math.cos(rolls[i] - rolls[i - 1]));
+          expect(Math.abs(delta)).toBeLessThan(.20);
+          sum += delta;
+        }
+        expect(Math.abs(sum)).toBeCloseTo(Math.PI * 2, 1);
+      }
+    }
+    const { network, layout } = buildTrack(100, 9, 4, 75, 46219, [kind]);
+    expect(network.closed, kind).toBe(true);
+    expect(layout.pieces.some(piece => piece.kind === kind), kind).toBe(true);
+  }
+}, 20000);

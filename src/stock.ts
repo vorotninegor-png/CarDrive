@@ -59,10 +59,11 @@ export function stockPiece(kind: Kind, direction = 1): Piece {
   }
   if (isTurnModule(kind)) return { ...base, length: 40 + 28 * turnModules[kind] * Math.PI / 180,
     radius: 28, angle: Math.sign(direction || 1) * turnModules[kind] };
-  if (kind === 'mergeTaper') return { ...base, length: 244, angle: Math.sign(direction || 1) };
+  if (kind === 'mergeTaper') return { ...base, length: 244 };
+  if (kind === 'mergeTaperTurn' || kind === 'doubleLoopExit') return { ...base, length: 196, angle: 90 * Math.sign(direction || 1) };
   if (kind === 'wovenLoop') return { ...base, length: 216 };
   if (kind === 'swapJump') return { ...base, length: 104 };
-  if (kind === 'taperLoop') return { ...base, length: 184, angle: Math.sign(direction || 1) };
+  if (kind === 'taperLoop') return { ...base, length: 184 };
   if (kind === 'verticalHairpin') return { ...base, length: 109, angle: Math.sign(direction || 1) * 180 };
   if (kind === 'spiral') return { ...base, ...bezier(helix()), angle: 0, radius: 14, rise: 15 };
   if (kind === 'turn' || kind === 'bank' || kind === 'hairpin') {

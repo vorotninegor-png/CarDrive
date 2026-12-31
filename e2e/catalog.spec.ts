@@ -14,7 +14,7 @@ test('renders the default circuit and checks the 3D editor for the complete cata
   const editor = page.locator('#editor');
   const modules = await editor.locator('#palette button').evaluateAll(buttons => buttons.map(button =>
     (button as HTMLButtonElement).dataset.piece!));
-  expect(modules).toHaveLength(38);
+  expect(modules).toHaveLength(39);
   for (const kind of modules) {
     await editor.getByRole('button', { name: 'Новая трасса' }).click();
     await page.locator('#editor-lanes').selectOption('4');
@@ -23,7 +23,7 @@ test('renders the default circuit and checks the 3D editor for the complete cata
     await expect(editor.getByRole('listbox').locator('option')).toHaveCount(kind === 'shuffle' ? 2 : 1);
     await expect(editor.getByRole('listbox').locator('option').last()).not.toHaveText(/^⚠/);
     await editor.getByRole('button', { name: 'Общий обзор' }).click();
-    if (['flat180', 'bank180', 'wovenLoop', 'mergeTaper', 'swapJump', 'verticalHairpin'].includes(kind)) {
+    if (['flat180', 'bank180', 'wovenLoop', 'mergeTaper', 'mergeTaperTurn', 'doubleLoopExit', 'swapJump', 'verticalHairpin'].includes(kind)) {
       await page.screenshot({ path: info.outputPath(kind + '.png') });
     }
   }

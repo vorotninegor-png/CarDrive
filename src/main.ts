@@ -339,7 +339,7 @@ function start() {
     editorLength.value = piece ? String(Number(piece.length.toFixed(1))) : '';
     editorAngle.value = piece ? String(Number(piece.angle.toFixed(1))) : '';
     button('rotate').disabled = !piece || ['join', 'shuffle', 'start'].includes(piece.kind);
-    button('mirror').disabled = !piece?.stock || !(['turn', 'bank', 'hairpin', 'taperLoop', 'riseTurn', 'fallTurn', 'levelLink'].includes(piece.kind) || isTurnModule(piece.kind));
+    button('mirror').disabled = !piece?.stock || !(['turn', 'bank', 'hairpin', 'mergeTaperTurn', 'doubleLoopExit', 'riseTurn', 'fallTurn', 'levelLink'].includes(piece.kind) || isTurnModule(piece.kind));
     button('delete').disabled = !piece;
     button('move-up').disabled = !canMove(-1);
     button('move-down').disabled = !canMove(1);
@@ -514,7 +514,7 @@ function start() {
     icon.width = 50;
     icon.height = 30;
     const ink = icon.getContext('2d')!;
-    const laneCount = ['shuffle', 'wovenLoop', 'mergeTaper', 'swapJump', 'asyncLoop'].includes(kind) ? 3 : 1;
+    const laneCount = ['shuffle', 'wovenLoop', 'mergeTaper', 'mergeTaperTurn', 'doubleLoopExit', 'swapJump', 'asyncLoop'].includes(kind) ? 3 : 1;
     const plans = compileLayout({ name: title, pieces: [stockPiece(kind)], lanes: laneCount }, false).courses;
     const sketch = plans[plans.length - 1].points.map(p => [
       p.position.z + p.position.x * .48, p.position.x * .37 - p.position.y,
