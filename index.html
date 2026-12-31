@@ -16,6 +16,7 @@
       <button class="primary" data-open="race">Играть <span>↗</span></button>
       <button data-lan="create">Создать комнату</button>
       <button data-lan="join">Подключиться к комнате</button>
+      <button data-open="local-setup">На одном устройстве</button>
       <button data-open="generate">Генерация трассы</button>
       <button data-open="editor">Конструктор трассы</button>
       <button data-open="library">Сохранённые трассы</button>
@@ -27,7 +28,76 @@
     <p id="menu-info" class="status" aria-live="polite"></p>
   </section>
 
+  <section id="local-setup" class="panel secondary" aria-labelledby="local-title" hidden>
+    <h2 id="local-title">На одном устройстве</h2>
+    <div class="actions" aria-label="Режим мультиплеера"><button type="button" data-lan="create">Онлайн</button></div>
+    <form id="local-form">
+      <div class="local-fields">
+        <label>Игроки<select id="local-players"><option>2</option><option>3</option><option>4</option></select></label>
+        <label>Дорожки<select id="local-lanes"><option>2</option><option>3</option><option selected>4</option></select></label>
+        <label>Боты<select id="local-bots"></select></label>
+        <label>Сложность ботов<select id="local-ai"><option value="adaptive">Адаптивная</option><option value="easy">Лёгкая</option><option value="medium">Средняя</option><option value="hard">Высокая</option></select></label>
+        <label>Круги<input id="local-laps" type="number" min="1" max="99" value="2" required></label>
+        <label>Магнит, %<input id="local-magnet" type="number" min="0" max="100" value="50" required></label>
+      </div>
+      <label>Трасса<select id="local-track"></select></label>
+      <div class="local-fields" id="local-generated">
+        <label>Число деталей<input id="local-count" type="number" min="8" max="2500" value="32" required></label>
+        <label>Сложность трассы<input id="local-level" type="number" min="1" max="10" value="3" required></label>
+      </div>
+      <details><summary>Окружение</summary><div class="local-fields">
+        <label>Тема<select id="local-theme"></select></label>
+        <label>Плотность<input id="local-density" type="number" min="0" max="100" value="55" required></label>
+        <label>Время суток<select id="local-time"><option value="day">День</option><option value="sunset">Закат</option><option value="night">Ночь</option><option value="cycle">Смена суток</option></select></label>
+        <label>Погода<select id="local-weather"><option value="clear">Ясно</option><option value="fog">Туман</option><option value="rain">Дождь</option><option value="snow">Снег</option></select></label>
+        <label>Качество окружения<select id="local-world-quality"><option value="low">Низкое</option><option value="high">Высокое</option></select></label>
+      </div></details>
+      <div class="local-fields" id="local-cameras"></div>
+      <details id="local-check">
+        <summary>Проверка клавиатуры</summary>
+        <div id="local-key-preview"></div>
+        <label for="local-combo">Комбинация для проверки</label>
+        <select id="local-combo"><option value="gas">Все клавиши газа</option><option value="brake">Все клавиши тормоза</option><option value="mixed">Газ и тормоз попеременно</option></select>
+        <button type="button" id="local-key-test">Проверить сочетание</button>
+        <p id="local-key-note" role="status">Нажмите клавиши и проверьте, как меняется их состояние.</p>
+      </details>
+      <details id="local-rgb">
+        <summary>RGB-подсветка</summary>
+        <label class="toggle"><input id="local-rgb-enable" type="checkbox"> Включить RGB</label>
+        <label>Яркость<input id="local-rgb-bright" type="range" min="0" max="100" value="70"></label>
+        <div class="local-fields">
+          <label class="toggle"><input id="local-rgb-smooth" type="checkbox" checked> Плавные переходы</label>
+          <label class="toggle"><input id="local-rgb-flash" type="checkbox" checked> Пульсация</label>
+        </div>
+        <div class="actions">
+          <button type="button" id="local-rgb-check">Проверить совместимость</button>
+          <button type="button" id="local-rgb-test">Тест цветов</button>
+          <button type="button" id="local-rgb-stop">Восстановить подсветку</button>
+        </div>
+        <div id="local-rgb-preview" aria-label="Цвета клавиш"></div>
+        <p id="local-rgb-status" role="status"></p>
+      </details>
+      <p id="local-setup-info" class="status" role="status"></p>
+      <button type="submit" class="primary">Начать локальный заезд</button>
+    </form>
+  </section>
+
+  <section id="local-race" hidden aria-label="Локальный заезд">
+    <div id="local-viewports"></div>
+    <div id="local-signal" role="status"></div>
+    <section id="local-race-results" class="panel" hidden aria-labelledby="local-result-title">
+      <h2 id="local-result-title">Результаты</h2>
+      <ol id="local-finish-order"></ol>
+      <div class="actions">
+        <button type="button" class="primary" id="local-repeat">Повторить</button>
+        <button type="button" id="local-change">Настройки и выбор трассы</button>
+        <button type="button" id="local-home">Главное меню</button>
+      </div>
+    </section>
+  </section>
+
   <section id="multiplayer" class="panel secondary" aria-labelledby="lan-title" hidden>
+    <div class="actions" aria-label="Режим мультиплеера"><button type="button" data-open="local-setup">На одном устройстве</button></div>
     <h2 id="lan-title">Создать комнату</h2>
     <form id="lan-enter">
       <label id="lan-remote" hidden>IP:PORT или DNS Tailscale <input id="lan-address" type="text" inputmode="url" autocomplete="off" placeholder="100.85.12.34:7777"></label>

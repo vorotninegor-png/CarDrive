@@ -208,7 +208,13 @@ export function worldView() {
     return { floorColor: ground[generated.theme], hasWorld: generated.theme !== 'empty' };
   }
 
-  return { root, replace, frame(camera: Vector3, dt: number, layout: Layout, overview: boolean, effects: boolean) {
+  function weather(camera: Vector3, layout: Layout, effects: boolean) {
+    if (!flakes) return;
+    flakes.visible = effects;
+    if (effects) flakes.position.set(camera.x + Math.sin(time) * 2, camera.y - (time * (layout.world?.weather === 'rain' ? 19 : 3.2)) % 48, camera.z);
+  }
+
+  return { root, replace, weather, frame(camera: Vector3, dt: number, layout: Layout, overview: boolean, effects: boolean, cameras = [camera]) {
     const deadline = performance.now() + 2.25;
     for (let i = 0; i < 18 && pendingBatches.length && performance.now() < deadline; i++) pendingBatches.shift()!();
     if (effects) { time += dt; wind.value = time * 1.15; }
@@ -216,14 +222,11 @@ export function worldView() {
     const night = layout.world?.time === 'night' ? 1 : layout.world?.time === 'cycle' ? Math.max(0, -.5 - Math.cos(time / 24)) * 2 : 0;
     for (const light of lights) light.intensity = effects ? 155 * night : 0;
     for (const { group, x, z } of groups.values()) {
-      const distance = (x - camera.x) ** 2 + (z - camera.z) ** 2;
+      const distance = Math.min(...cameras.map(view => (x - view.x) ** 2 + (z - view.z) ** 2));
       group.visible = overview || distance < (layout.world?.quality === 'low' ? 190 : 320) ** 2;
       if (group.visible) for (const mesh of group.children) if (mesh.userData.detail) mesh.visible = !overview && distance < 145 ** 2;
     }
-    if (flakes) {
-      flakes.visible = effects;
-      if (effects) flakes.position.set(camera.x + Math.sin(time) * 2, camera.y - (time * (layout.world?.weather === 'rain' ? 19 : 3.2)) % 48, camera.z);
-    }
+    weather(camera, layout, effects);
     return time;
   } };
 }

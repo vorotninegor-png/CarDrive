@@ -10,7 +10,7 @@ export function raceMap(container: HTMLElement, background: HTMLCanvasElement, o
   const dots = overlay.getContext('2d')!;
   let width = 0, height = 0, pixelRatio = 0, markerScale = 1;
   let current: Network | undefined;
-  let entrants: { player: Driver; opponents: Driver[] } | undefined;
+  let entrants: { player: Driver; opponents: Driver[]; colors: readonly number[] } | undefined;
   let factor = 1, x0 = 0, y0 = 0;
   const px = (p: Vector3) => p.x + .48 * p.y;
   const py = (p: Vector3) => p.z - .65 * p.y;
@@ -83,14 +83,14 @@ export function raceMap(container: HTMLElement, background: HTMLCanvasElement, o
     dots.stroke();
   }
 
-  function drawCars(player: Driver, opponents: Driver[]) {
+  function drawCars(player: Driver, opponents: Driver[], colors: readonly number[]) {
     if (!width || !height) return;
     dots.clearRect(0, 0, width, height);
-    opponents.forEach((driver, index) => dot(driver, carColors[index + 1], false));
-    dot(player, carColors[0], true);
+    opponents.forEach((driver, index) => dot(driver, colors[index + 1], false));
+    dot(player, colors[0], true);
   }
 
-  new ResizeObserver(([entry]) => {
+  const observer = new ResizeObserver(([entry]) => {
     const w = Math.round(entry.contentRect.width), h = Math.round(entry.contentRect.height);
     const ratio = Math.min(2, window.devicePixelRatio);
     if (w < 24 || h < 24 || (w === width && h === height && ratio === pixelRatio)) return;
@@ -104,18 +104,20 @@ export function raceMap(container: HTMLElement, background: HTMLCanvasElement, o
       context.setTransform(ratio, 0, 0, ratio, 0, 0);
     }
     if (current) drawRoute(current);
-    if (entrants) drawCars(entrants.player, entrants.opponents);
-  }).observe(container);
+    if (entrants) drawCars(entrants.player, entrants.opponents, entrants.colors);
+  });
+  observer.observe(container);
 
   return {
+    destroy() { observer.disconnect(); },
     trace(network: Network) {
       if (current === network) return;
       current = network;
       drawRoute(network);
     },
-    update(player: Driver, opponents: Driver[]) {
-      if (entrants?.player !== player) entrants = { player, opponents };
-      drawCars(player, opponents);
+    update(player: Driver, opponents: Driver[], colors: readonly number[] = carColors) {
+      entrants = { player, opponents, colors };
+      drawCars(player, opponents, colors);
     },
   };
 }

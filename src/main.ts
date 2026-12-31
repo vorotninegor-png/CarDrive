@@ -17,6 +17,7 @@ import { adhesion, margin, isDriveable, riskBand, riskChances } from './dynamics
 import { Driver, pointIndex } from './driver';
 import { bestLap, exportLayout, forget, history, parseLayout, saved, store } from './storage';
 import { elementColors, view } from './view';
+import { localPanel } from './local-panel';
 import { lanPanel } from './lan/panel';
 import type { LanPlayback, OnlineCar, RaceReadout } from './lan/playback';
 import './style.css';
@@ -24,7 +25,7 @@ import './style.css';
 const find = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const button = (id: string) => find<HTMLButtonElement>(id);
 const input = (id: string) => find<HTMLInputElement>(id);
-const sectionNames = ['menu', 'generate', 'editor', 'library', 'settings', 'multiplayer', 'race'] as const;
+const sectionNames = ['menu', 'generate', 'editor', 'library', 'settings', 'multiplayer', 'race', 'local-setup', 'local-race'] as const;
 type Screen = typeof sectionNames[number];
 type Mode = 'chase' | 'first' | 'free';
 const cameraNames: Record<Mode, string> = {
@@ -267,14 +268,19 @@ function start() {
     }
   }
   function redrawLabels() {
-    const displayed = lanActive?.layout ?? layout;
-    find('course-tag').textContent = displayed.name + ' · ' + displayed.pieces.length + ' эл. · ' + (lanActive?.network.count ?? course.count) + ' дор.';
+    const displayed = lanActive?.layout ?? localLayout ?? layout;
+    find('course-tag').textContent = displayed.name + ' · ' + displayed.pieces.length + ' эл. · ' + (lanActive?.network.count ?? localLayout?.lanes ?? course.count) + ' дор.';
     document.querySelectorAll<HTMLButtonElement>('[data-open=race]').forEach(node => {
       node.disabled = screen !== 'menu' && !!trackIssue();
       node.title = trackIssue();
     });
   }
   function open(next: Screen, returning = false) {
+    if (next === 'local-setup' && lan.lobby) {
+      const info = find(screen + '-info');
+      if (info) info.textContent = 'Перед локальным заездом покиньте сетевую комнату.';
+      return;
+    }
     ambient.set(layout.world, next === 'race' && !lanActive && audioToggle.checked && effectsToggle.checked);
     if (next === 'race' && !lanActive && trackIssue(returning && resumable)) {
       open('editor');
@@ -282,6 +288,12 @@ function start() {
       return;
     }
     if (!returning && next !== screen) navigation.push(screen);
+    if (screen === 'local-race' && next !== 'local-race') {
+      local.leaveRace();
+      localLayout = undefined;
+      graphics.replace(course, layout);
+    }
+    if ((screen === 'local-setup' || screen === 'local-race') && next !== 'local-setup' && next !== 'local-race') local.leave();
     clearControls();
     if (next !== 'race' && lanActive) {
       lanActive = null;
@@ -290,16 +302,19 @@ function start() {
     screen = next;
     if (next !== 'race') { graphics.showBoosts(); graphics.startSignal(); }
     button('restart').textContent = lanActive ? 'В комнату' : 'Перезапуск';
-    fullscreen.hidden = next !== 'race' || !document.fullscreenEnabled;
+    fullscreen.hidden = (next !== 'race' && next !== 'local-race') || !document.fullscreenEnabled;
+    button('camera').hidden = next === 'local-race';
+    document.body.classList.toggle('split-racing', next === 'local-race');
     find('race-map-panel').hidden = next !== 'race' || !!lanActive;
     button('back').hidden = !navigation.length;
     for (const name of sectionNames) find(name).hidden = name !== next;
     if (next === 'race') {
       if (!lanActive && (!returning || !resumable)) resetRace();
       cameraMode(returning ? resumeCamera : 'chase');
-    } else {
+    } else if (next !== 'local-race') {
       cameraMode('free');
     }
+    if (next === 'local-setup') local.enter();
     if (next === 'editor') renderEditor();
     if (next === 'library') renderLibrary();
     if (next === 'multiplayer') void lan.show();
@@ -653,7 +668,11 @@ function start() {
     if (navigation.at(-1) === 'multiplayer') navigation.pop();
     open('multiplayer', true);
   }
-  button('home').onclick = () => { if (lanActive) backToRoom(); else open('menu'); };
+  button('home').onclick = () => {
+    if (lanActive) backToRoom();
+    else if (screen === 'local-setup' || screen === 'local-race') { navigation.length = 0; open('menu', true); }
+    else open('menu');
+  };
   button('back').onclick = () => {
     if (lanActive) { backToRoom(); return; }
     const previous = navigation.pop();
@@ -916,7 +935,7 @@ function start() {
       keys.add(event.code);
     }
     if (event.repeat) return;
-    if (event.code === 'Escape' && screen !== 'menu') { if (lanActive) backToRoom(); else open('menu'); }
+    if (event.code === 'Escape' && screen !== 'menu') button('home').click();
     if (event.code === 'KeyC' && screen === 'race') cycleCamera();
     if (event.code === 'KeyR' && screen === 'race') recoverCar();
   });
@@ -925,6 +944,15 @@ function start() {
   window.addEventListener('pagehide', clearControls);
   window.addEventListener('offline', clearControls);
   document.addEventListener('visibilitychange', () => { if (document.hidden) clearControls(); });
+
+  let localLayout: Layout | undefined;
+  const local = localPanel(graphics, {
+    tracks: () => [layout, ...saved().map(item => item.layout), ...history().map(item => item.layout)],
+    start: track => { localLayout = track; if (screen !== 'local-race') open('local-race'); else redrawLabels(); },
+    setup: () => { if (navigation.at(-1) === 'local-setup') navigation.pop(); open('local-setup', true); },
+    home: () => { navigation.length = 0; open('menu', true); },
+    active: () => screen === 'local-setup' ? 'setup' : screen === 'local-race' ? 'race' : undefined,
+  });
 
   const risk = find<HTMLProgressElement>('risk');
   const holdForce = find<HTMLProgressElement>('hold-force');
@@ -997,6 +1025,11 @@ function start() {
   function animate(now: number) {
     const dt = Math.min(.075, Math.max(0, (now - clock) / 1000));
     clock = now;
+    if (!document.hidden && screen === 'local-race') {
+      local.frame(dt);
+      requestAnimationFrame(animate);
+      return;
+    }
     if (!document.hidden) {
       const brake = pedals.brake || keys.has('KeyS') || keys.has('ArrowDown') || keys.has('Space');
       if (screen === 'race') {

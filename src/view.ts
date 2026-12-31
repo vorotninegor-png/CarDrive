@@ -81,7 +81,7 @@ function toy(color = carColors[0]) {
       wheels.push(wheel);
     }
   }
-  return { car, wheels, tails };
+  return { car, wheels, tails, paint };
 }
 
 export function view(host: HTMLElement) {
@@ -141,6 +141,9 @@ export function view(host: HTMLElement) {
   scene.add(key.target);
   scene.add(key, rim, new HemisphereLight(0xfff3e7, 0x605c58, 1.65));
   const camera = new PerspectiveCamera(63, 1, .045, 900);
+  const splitCameras = Array.from({ length: 4 }, () => new PerspectiveCamera(63, 1, .045, 710));
+  const splitTracked = new Set<number>();
+  const viewportSize = new Vector2();
   const orbit = new OrbitControls(camera, renderer.domElement);
   orbit.enableDamping = true;
   orbit.touches.ONE = TOUCH.ROTATE;
@@ -149,6 +152,7 @@ export function view(host: HTMLElement) {
   orbit.maxDistance = 30000;
   const model = toy();
   const opponents = carColors.slice(1).map(color => toy(color));
+  const models = [model, ...opponents];
   scene.add(model.car, ...opponents.map(toy => toy.car));
   for (const vehicle of [model, ...opponents]) vehicle.car.traverse(part => {
     if (part instanceof Mesh) { part.castShadow = true; part.receiveShadow = true; }
@@ -348,7 +352,7 @@ export function view(host: HTMLElement) {
       canopy.computeVertexNormals();
       group.add(new Mesh(canopy, tunnelShell));
     }
-    if (detailed) group.add(ties);
+    if (detailed && instance) { ties.count = instance; group.add(ties); }
     const structure = [];
     for (let i = chunk.from; i < chunk.to; i++) {
       const frame = supports.get(i);
@@ -557,9 +561,14 @@ export function view(host: HTMLElement) {
   }
 
   let lastOrbitDistance = Infinity;
-  function frame(driver: VisualDriver, dt: number, braking: boolean, rivals: VisualDriver[] = []) {
+  function frame(driver: VisualDriver, dt: number, braking: boolean, rivals: VisualDriver[] = [],
+    split?: { modes: readonly ('first' | 'chase')[]; colors: readonly number[] }) {
     if (!course) return;
-    const time = world.frame(camera.position, dt, layout, overview, worldEffects);
+    const activeCameras = split ? splitCameras.slice(0, split.modes.length) : [camera];
+    if (!split) splitTracked.clear();
+    models.forEach((toy, i) => toy.paint.color.setHex(split?.colors[i] ?? carColors[i]));
+    const time = world.frame(camera.position, dt, layout, overview, worldEffects,
+      split ? activeCameras.map(view => view.position) : undefined);
     const sunlight = layout.world?.time === 'cycle' ? .5 + .5 * Math.cos(time / 24)
       : layout.world?.time === 'night' ? .09 : layout.world?.time === 'sunset' ? .53 : 1;
     key.intensity = .32 + 2.08 * sunlight;
@@ -641,7 +650,29 @@ export function view(host: HTMLElement) {
       toy.tails.emissiveIntensity = rival.braking ? 2 : .28;
       for (const wheel of toy.wheels) wheel.rotation.x = rival.distance / .25;
     }
-    if (mode === 'free') orbit.update();
+    if (split) {
+      const cars = [driver, ...rivals];
+      activeCameras.forEach((view, index) => {
+        const car = cars[index];
+        const toy = models[index];
+        const first = split.modes[index] === 'first';
+        const route = car.course;
+        const n = pointIndex(route, car.distance);
+        const a = route.points[n], b = route.points[n + 1] ?? a;
+        const fraction = Math.max(0, Math.min(1, (car.distance - a.s) / Math.max(.001, b.s - a.s)));
+        forward.copy(car.pose?.forward ?? next.copy(a.forward).lerp(b.forward, fraction)).normalize();
+        up.copy(car.pose?.up ?? next.copy(a.up).lerp(b.up, fraction)).normalize();
+        const snap = !splitTracked.has(index);
+        next.copy(toy.car.position).addScaledVector(up, first ? .68 : 2.6).addScaledVector(forward, first ? .27 : -5.8);
+        view.position.lerp(next, snap ? 1 : 1 - Math.exp(-dt * (first ? 34 : 9)));
+        cameraTarget.position.copy(view.position);
+        cameraTarget.up.copy(up);
+        look.copy(toy.car.position).addScaledVector(forward, first ? 7 : 3).addScaledVector(up, first ? .52 : .35);
+        cameraTarget.lookAt(look);
+        view.quaternion.slerp(cameraTarget.quaternion, snap ? 1 : 1 - Math.exp(-dt * (first ? 23 : 13)));
+        splitTracked.add(index);
+      });
+    } else if (mode === 'free') orbit.update();
     lastOrbitDistance = camera.position.distanceTo(orbit.target);
     if (p && !layout.board && mode !== 'free') {
       grid.position.x = Math.round(p.position.x / 100) * 100;
@@ -652,9 +683,9 @@ export function view(host: HTMLElement) {
     outline.visible = !layout.board && mode === 'free' && lastOrbitDistance > 550 && course.points.length > 1;
     const visibleRadius = mode === 'free' ? (lastOrbitDistance > 300 ? 24000 : 660) : 590;
     for (const chunk of chunks) {
-      const distance = camera.position.distanceTo(chunk.center) - chunk.radius;
+      const distance = Math.min(...activeCameras.map(view => view.position.distanceTo(chunk.center))) - chunk.radius;
       const visible = distance < visibleRadius;
-      const high = visible && detail && distance < 64 && (mode === 'free' || Math.abs(i - (chunk.from + chunk.to) / 2) < 1900 || i < 300);
+      const high = visible && detail && distance < (split ? 54 : 64) && (!!split || mode === 'free' || Math.abs(i - (chunk.from + chunk.to) / 2) < 1900 || i < 300);
       if (high && !chunk.high) chunk.high = chunkModel(chunk, true);
       if (chunk.high) {
         chunk.high.visible = high;
@@ -662,7 +693,7 @@ export function view(host: HTMLElement) {
       }
       chunk.low.visible = visible && !high;
     }
-    const dynamicShadows = Boolean(landscape && worldEffects && !overview && detail && !mobile && sunlight > .25
+    const dynamicShadows = Boolean(!split && landscape && worldEffects && !overview && detail && !mobile && sunlight > .25
       && layout.world?.quality === 'high');
     renderer.shadowMap.enabled = dynamicShadows;
     key.castShadow = dynamicShadows;
@@ -674,7 +705,32 @@ export function view(host: HTMLElement) {
     } else key.target.position.set(0, 0, 0);
     sky.mesh.visible = Boolean(landscape);
     if (sky.mesh.visible) sky.frame(camera.position, sunlight, time, ambience, worldEffects && !overview && layout.world?.quality === 'high');
-    renderer.render(scene, camera);
+    if (!split) {
+      renderer.render(scene, camera);
+      return;
+    }
+    renderer.getSize(viewportSize);
+    const w = viewportSize.x, h = viewportSize.y;
+    const halfW = Math.floor(w / 2), halfH = Math.floor(h / 2);
+    const count = activeCameras.length;
+    renderer.setScissorTest(true);
+    activeCameras.forEach((view, index) => {
+      const x = index === 1 || count === 4 && index === 2 ? halfW : 0;
+      const y = count > 2 && index > 1 ? halfH : 0;
+      const width = count === 3 && index === 2 ? w : x ? w - halfW : halfW;
+      const height = count === 2 ? h : y ? h - halfH : halfH;
+      const aspect = width / Math.max(1, height);
+      if (view.aspect !== aspect) { view.aspect = aspect; view.updateProjectionMatrix(); }
+      renderer.setViewport(x, y, width, height);
+      renderer.setScissor(x, y, width, height);
+      models[index].car.visible = split.modes[index] !== 'first';
+      if (sky.mesh.visible) sky.frame(view.position, sunlight, time, ambience, worldEffects && layout.world?.quality === 'high');
+      world.weather(view.position, layout, worldEffects);
+      renderer.render(scene, view);
+      models[index].car.visible = true;
+    });
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, w, h);
   }
 
   function pick(x: number, y: number) {
@@ -706,7 +762,7 @@ export function view(host: HTMLElement) {
     ghost.geometry.setFromPoints(points);
     ghost.geometry.computeBoundingSphere();
   }
-  return { replace, focus, setMode, setWorldEffects: (enabled: boolean) => { worldEffects = enabled; }, showBoosts, startSignal, frame, pick, preview, element: renderer.domElement,
+  return { replace, focus, setMode, resetSplit: () => splitTracked.clear(), setWorldEffects: (enabled: boolean) => { worldEffects = enabled; }, showBoosts, startSignal, frame, pick, preview, element: renderer.domElement,
     quality(mode: 'auto' | 'high' | 'fast', resolution: number | null) {
       automatic = mode === 'auto';
       detail = mode === 'high' || automatic && !mobile;
