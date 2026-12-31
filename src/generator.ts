@@ -294,7 +294,7 @@ function reserve(plan: Slot[], required: ReadonlySet<Kind>, attempt: number) {
 }
 
 export function* planTracks(count: number, level: number, lanes: number, magnet: number, seed = Date.now(),
-  selection: readonly Kind[] = []): Generator<number, Generated> {
+  selection: readonly Kind[] = [], legacyShuffle = false): Generator<number, Generated> {
   if (!Number.isInteger(count) || count < MIN_PIECES || count > MAX_PIECES || !Number.isInteger(level) || level < 1 || level > 10
     || !Number.isInteger(lanes) || lanes < 1 || lanes > 4) throw new RangeError('Параметры генерации вне диапазона.');
   const required = new Set(selection);
@@ -317,8 +317,9 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
     yield attempt + 1;
     const random = makeRandom(seed + attempt * 4099);
     const entry: Piece[] = [];
+    if (!legacyShuffle && lanes > 1) entry.push(stockPiece('shuffle'));
     if (required.has('start') || (count >= 12 ? attempt % 7 < 5 : lanes === 1 && attempt % 3 === 0)) entry.push(stockPiece('start'));
-    if (lanes > 1) entry.push(stockPiece('shuffle'));
+    if (legacyShuffle && lanes > 1) entry.push(stockPiece('shuffle'));
     const entrance = entry.reduce((sum, piece) => sum + straightUnits[piece.kind]!, 0);
     const useRectangle = attempt >= 12 && attempt % 3 !== 2;
     const woven = (count >= 70 || required.has('hairpin') && count >= 32) && (level >= 3 || required.has('bridge'))
@@ -360,8 +361,9 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
     }
     if (pieces && [...required].some(kind => !pieces.some(piece => piece.kind === kind))) continue;
     if (!pieces) continue;
+    if (!legacyShuffle && lanes > 1) pieces.push(pieces.shift()!);
     const layout: Layout = { name: 'Трасса ' + count + ' × ' + level, pieces, lanes };
-    const network = compileLayout(layout);
+    const network = compileLayout(layout, true, legacyShuffle);
     if (!network.closed) { reason = network.issue; continue; }
     layout.board = centerBoard(network);
     if (!fitsBoard(network, layout.board)) { reason = 'Маршрут вышел за границы площадки.'; continue; }
@@ -374,8 +376,8 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
 }
 
 export function buildTrack(count: number, difficulty: number, lanes: number, magnet: number, seed = Date.now(),
-  selection: readonly Kind[] = []): Generated {
-  const candidates = planTracks(count, difficulty, lanes, magnet, seed, selection);
+  selection: readonly Kind[] = [], legacyShuffle = false): Generated {
+  const candidates = planTracks(count, difficulty, lanes, magnet, seed, selection, legacyShuffle);
   let result = candidates.next();
   while (!result.done) result = candidates.next();
   return result.value;

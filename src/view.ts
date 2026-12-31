@@ -11,6 +11,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { BOARD_SIZE } from './board';
 import { DECK_DEPTH, ROAD_HALF_WIDTH, tableSurface, trackSupports } from './supports';
 import { pointIndex } from './driver';
+import { carColors } from './race-map';
 import type { VisualDriver } from './lan/playback';
 import { compileLayout, LANE_SPACE, type Network } from './network';
 import type { Course, Kind, Layout, Piece, TrackPoint } from './track';
@@ -37,7 +38,7 @@ function dispose(root: Group) {
   root.removeFromParent();
 }
 
-function toy(color = 0xe76130) {
+function toy(color = carColors[0]) {
   const car = new Group();
   const paint = new MeshStandardMaterial({ color, metalness: .22, roughness: .32 });
   const dark = new MeshStandardMaterial({ color: 0x111e31, roughness: .63 });
@@ -125,7 +126,7 @@ export function view(host: HTMLElement) {
   orbit.dampingFactor = .13;
   orbit.maxDistance = 30000;
   const model = toy();
-  const opponents = [0x58b9ee, 0xa4c641, 0xd86ac5].map(color => toy(color));
+  const opponents = carColors.slice(1).map(color => toy(color));
   scene.add(model.car, ...opponents.map(toy => toy.car));
   const raycaster = new Raycaster();
   const pointer = new Vector2();
@@ -213,16 +214,37 @@ export function view(host: HTMLElement) {
         }
         for (let n = 0; n < 5; n++) casing.indices.push(first+n, first+n+6, first+n+1, first+n+1, first+n+6, first+n+7);
       }
+      const flat = kind === 'shuffle' && network.flatShuffle;
+      if (flat) {
+        const a = course.points[i], b = course.points[Math.min(i + stride, chunk.to)];
+        const width = (network.count - 1) * LANE_SPACE + ROAD_HALF_WIDTH * 2;
+        strip(a, b, 0, width, -.014, surfaces);
+        tint.setHex(network.problems.has(a.piece) ? 0xa5262d : 0x36373a);
+        for (let n = 0; n < 4; n++) surfaces.colors.push(tint.r, tint.g, tint.b);
+        for (const side of [-1, 1]) {
+          strip(a, b, side * (width / 2 - .02), .045, .008, edges);
+          tint.setHex(0xf0ede4);
+          for (let n = 0; n < 4; n++) edges.colors.push(tint.r, tint.g, tint.b);
+          const first = fascia.positions.length / 3;
+          for (const point of [a, b]) for (const height of [-DECK_DEPTH, -.02]) {
+            previous.copy(point.position).addScaledVector(point.right, side * width / 2).addScaledVector(point.up, height);
+            fascia.positions.push(previous.x, previous.y, previous.z);
+          }
+          fascia.indices.push(first, first + 1, first + 2, first + 1, first + 3, first + 2);
+        }
+      }
       for (const [lane, route] of network.courses.entries()) {
         const a = route.points[i];
         const b = route.points[Math.min(i + stride, chunk.to)];
-        strip(a, b, 0, ROAD_HALF_WIDTH * 2, -.014, surfaces);
-        const invalid = network.problems.has(a.piece);
-        tint.setHex(invalid ? 0xa5262d : a.piece % 2 ? 0x313236 : 0x36373a);
-        for (let n = 0; n < 4; n++) surfaces.colors.push(tint.r, tint.g, tint.b);
+        if (!flat) {
+          strip(a, b, 0, ROAD_HALF_WIDTH * 2, -.014, surfaces);
+          const invalid = network.problems.has(a.piece);
+          tint.setHex(invalid ? 0xa5262d : a.piece % 2 ? 0x313236 : 0x36373a);
+          for (let n = 0; n < 4; n++) surfaces.colors.push(tint.r, tint.g, tint.b);
+        }
         if (detailed) strip(a, b, 0, .064, -.005, slot);
         for (const side of [-.09, .09]) strip(a, b, side, detailed ? .042 : .063, .003, guides);
-        for (const side of [-1, 1]) {
+        if (!flat) for (const side of [-1, 1]) {
           if (kind !== 'shuffle' && lane !== (side < 0 ? 0 : network.count - 1)) continue;
           const first = fascia.positions.length / 3;
           for (const point of [a, b]) for (const height of [-DECK_DEPTH, -.02]) {
@@ -239,7 +261,7 @@ export function view(host: HTMLElement) {
           tint.setHex(curved && Math.floor(a.s / 1.5) % 2 ? 0xc63329 : 0xf0ede4);
           for (let n = 0; n < 4; n++) edges.colors.push(tint.r, tint.g, tint.b);
         }
-        if (kind === 'start' && a.s < 1.3) for (let n = 0; n < 6; n++) {
+        if ((kind === 'start' || network.flatShuffle && a.piece === 0) && a.s < 1.3) for (let n = 0; n < 6; n++) {
           strip(a, b, (n - 2.5) * .26, .26, .014, edges);
           tint.setHex((n + Number(a.s > .6)) % 2 ? 0x222327 : 0xefede5);
           for (let k = 0; k < 4; k++) edges.colors.push(tint.r, tint.g, tint.b);
@@ -254,7 +276,7 @@ export function view(host: HTMLElement) {
           }
           slot.indices.push(first, first + 2, first + 1, first + 1, first + 2, first + 3);
         }
-        if (detailed && Math.floor((i - chunk.from) / stride) % tieStride === 0) {
+        if (!flat && detailed && Math.floor((i - chunk.from) / stride) % tieStride === 0) {
           pivot.quaternion.setFromRotationMatrix(basis.makeBasis(a.right, a.up, a.forward));
           pivot.position.copy(a.position).addScaledVector(a.up, -.145);
           pivot.scale.set(1.72, .11, .13);
@@ -474,8 +496,8 @@ export function view(host: HTMLElement) {
       if (rival.jumping) toy.car.position.copy(rival.airPosition);
       if (rival.state === 'crashed') toy.car.position.copy(rival.fallingPosition);
       if (rival.pose) toy.car.position.copy(rival.pose.position);
-      toy.car.up.copy(rival.pose?.up ?? a.up);
-      toy.car.lookAt(next.copy(toy.car.position).add(rival.pose?.forward ?? a.forward));
+      toy.car.up.copy(rival.pose?.up ?? up.copy(a.up).lerp(b.up, blend).normalize());
+      toy.car.lookAt(next.copy(toy.car.position).add(rival.pose?.forward ?? forward.copy(a.forward).lerp(b.forward, blend).normalize()));
       if (rival.state === 'crashed') toy.car.rotateZ(rival.elapsed * .11 + rival.fallingPosition.y * .22);
       if (rival.righting > 0) {
         const angle = Math.PI * rival.righting ** 2 * (3 - 2 * rival.righting);

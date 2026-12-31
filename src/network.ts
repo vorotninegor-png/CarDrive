@@ -14,6 +14,7 @@ export interface Network {
   courses: Course[];
   count: number;
   shift: number;
+  flatShuffle: boolean;
   closed: boolean;
   issue: string;
   problems: Set<number>;
@@ -28,17 +29,26 @@ function cycleCoversAll(shift: number, count: number) {
   return visited === count;
 }
 
-export function compileLayout(layout: Layout, inspect = true): Network {
+export function compileLayout(layout: Layout, inspect = true, legacyShuffle = false): Network {
   const count = Math.max(1, Math.min(4, layout.lanes ?? 1));
   const base = compile(layout.pieces, false, count);
   let problems = new Set<number>();
-  const shift = layout.pieces.filter(piece => piece.kind === 'shuffle').length % count;
+  const shuffles = layout.pieces.flatMap((piece, index) => piece.kind === 'shuffle' ? [index] : []);
+  const direction = legacyShuffle ? 1 : count - 1;
+  const shift = shuffles.length * direction % count;
   let issue = base.issue;
   const marker = layout.pieces.findIndex(piece => piece.kind === 'start');
   if (marker > 0 || layout.pieces.filter(piece => piece.kind === 'start').length > 1) {
     issue = 'Старт / финиш должен быть первым и единственным таким элементом.';
-  } else if (count === 1 && layout.pieces.some(piece => piece.kind === 'shuffle')) {
+  } else if (count === 1 && shuffles.length > 0) {
     issue = 'Перемешивание доступно для двух и более дорожек.';
+  } else if (!legacyShuffle && count > 1 && (shuffles.length > 1
+    || shuffles.length === 1 && shuffles[0] !== layout.pieces.length - 1
+    || base.closed && shuffles.length !== 1)) {
+    issue = 'Для нескольких дорожек нужно одно перемешивание, последней деталью перед стартом / финишем.';
+  } else if (!legacyShuffle && shuffles.length === 1 && base.points.slice(base.offsets[shuffles[0]])
+    .some(point => point.piece === shuffles[0] && (Math.abs(point.forward.y) > .002 || point.up.y < .9999))) {
+    issue = 'Перемешивание должно лежать горизонтально, без подъёма и крена.';
   } else if (base.closed && !cycleCoversAll(shift, count)) {
     issue = 'Перестановки за круг должны образовать один цикл по всем дорожкам.';
   }
@@ -48,7 +58,7 @@ export function compileLayout(layout: Layout, inspect = true): Network {
     let previous: Vector3 | undefined;
     let activePiece = -1;
     const points: TrackPoint[] = base.points.map((point, i) => {
-      if (activePiece !== point.piece && activePiece >= 0 && layout.pieces[activePiece].kind === 'shuffle') lane = (lane + 1) % count;
+      if (activePiece !== point.piece && activePiece >= 0 && layout.pieces[activePiece].kind === 'shuffle') lane = (lane + direction) % count;
       activePiece = point.piece;
       const kind = layout.pieces[point.piece].kind;
       const position = point.position.clone();
@@ -56,10 +66,10 @@ export function compileLayout(layout: Layout, inspect = true): Network {
       let up = point.up.clone();
       let nextLane = lane;
       if (kind === 'shuffle' && count > 1) {
-        nextLane = (lane + 1) % count;
-        const crossing = smooth((point.t - .30) / .40);
+        nextLane = (lane + direction) % count;
+        const crossing = legacyShuffle ? smooth((point.t - .30) / .40) : smooth((point.t - .10) / .80);
         lateral += (laneOffset(nextLane, count) - lateral) * crossing;
-        if (lane === count - 1) {
+        if (legacyShuffle && lane === count - 1) {
           const rise = Math.min(smooth(point.t / .33), smooth((1 - point.t) / .33));
           position.addScaledVector(point.up, rise * 3.05);
         }
@@ -99,7 +109,7 @@ export function compileLayout(layout: Layout, inspect = true): Network {
       previous = position;
       const last = i === base.points.length - 1;
       return { ...point, position, up, forward: point.forward.clone(), right: point.right.clone(),
-        curvature: point.curvature.clone(), s: length, lane: last && kind === 'shuffle' ? (lane + 1) % count : nextLane };
+        curvature: point.curvature.clone(), s: length, lane: last && kind === 'shuffle' ? (lane + direction) % count : nextLane };
     });
     for (let i = 1; i < points.length - 1; i++) {
       const p = points[i], a = points[i - 1], b = points[i + 1];
@@ -145,10 +155,10 @@ export function compileLayout(layout: Layout, inspect = true): Network {
 
   }
   if (inspect && base.points.length > 2) {
-    problems = conflicts(courses, shift, base.closed, layout.pieces);
-    if (problems.size) issue = 'Полотно или габарит машины пересекает другой участок.';
+    problems = conflicts(courses, shift, base.closed, layout.pieces, !legacyShuffle);
+    if (problems.size && (legacyShuffle || !issue || issue === base.issue)) issue = 'Полотно или габарит машины пересекает другой участок.';
   }
   const closed = base.closed && !issue;
   courses.forEach(course => { course.closed = closed; course.issue = issue; });
-  return { base, courses, count, shift, closed, issue, problems };
+  return { base, courses, count, shift, flatShuffle: !legacyShuffle, closed, issue, problems };
 }

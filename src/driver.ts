@@ -32,6 +32,7 @@ export class Driver {
   get course() { return this.lanes[this.lapLane]; }
   private readonly lanes: Course[];
   aheadRisk = 0;
+  braking = false;
   balance: ReturnType<typeof margin> | null = null;
   private fallTime = 0;
   private judgedPiece = -1;
@@ -97,6 +98,7 @@ export class Driver {
   }
 
   step(input: Controls, dt: number) {
+    this.braking = this.state === 'driving' && input.brake;
     if (this.state === 'crashed') {
       this.lapTime += dt;
       this.elapsed += dt;

@@ -12,6 +12,14 @@ test('holds and releases the pedals on a phone in portrait and landscape', async
   const hud = page.locator('.drive-hud');
   const speed = page.locator('#speed');
   await expect(page.locator('#race-banner')).toContainText('Удерживайте');
+  const map = page.locator('#race-map');
+  await expect(map).toBeVisible();
+  const route = page.locator('#race-map-route');
+  const pixels = await route.evaluate((canvas: HTMLCanvasElement) => {
+    const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
+    return data.some((value, index) => index % 4 === 3 && value > 0);
+  });
+  expect(pixels).toBe(true);
 
   const cdp = await page.context().newCDPSession(page);
   async function press(pedal: typeof gas) {
@@ -38,6 +46,9 @@ test('holds and releases the pedals on a phone in portrait and landscape', async
     const left = (await brake.boundingBox())!;
     const right = (await gas.boundingBox())!;
     const timing = (await page.locator('.timing').boundingBox())!;
+    const mapRect = (await map.boundingBox())!;
+    expect(mapRect.x).toBeGreaterThanOrEqual(timing.x + timing.width);
+    expect(mapRect.y + mapRect.height).toBeLessThan(landscapeHud.y);
     expect(left.width).toBeGreaterThanOrEqual(80);
     expect(right.height).toBeGreaterThanOrEqual(64);
     expect(left.x + left.width).toBeLessThan(landscapeHud.x);
@@ -47,6 +58,8 @@ test('holds and releases the pedals on a phone in portrait and landscape', async
     await expect(page.locator('#risk')).toBeVisible();
     await expect(page.locator('#hold-force')).toBeVisible();
   }
+  await page.getByRole('button', { name: 'Мини-карта' }).tap();
+  await expect(map).toBeHidden();
   await press(brake);
   await expect(speed).toHaveText('0');
   await release(brake);

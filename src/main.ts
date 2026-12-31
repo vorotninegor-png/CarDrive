@@ -1,11 +1,13 @@
 
 import { autoClose, kinds, palette, MAX_PIECES, type Layout, type Piece } from './track';
 import { buildTrack, planTracks } from './generator';
-import { fitsBoard } from './board';
+import { centerBoard, fitsBoard } from './board';
 import { stockPiece, closeStockStraights } from './stock';
 import { compileLayout, type Network } from './network';
 import { RoadCollision } from './road-collision';
-import { botController } from './opponent';
+import { botController, botDifficulty, drivingPlans, playerTelemetry, raceProgress, startLanes } from './opponent';
+import { crossingContacts } from './crossing';
+import { raceMap } from './race-map';
 import { adhesion, margin, isDriveable, riskBand, riskChances } from './dynamics';
 import { Driver, pointIndex } from './driver';
 import { bestLap, exportLayout, forget, history, parseLayout, saved, store } from './storage';
@@ -50,6 +52,8 @@ function start() {
   const magnet = input('magnet');
   const autoRight = input('auto-right');
   const rivalCount = find<HTMLSelectElement>('rival-count');
+  const botLevel = find<HTMLSelectElement>('bot-difficulty');
+  const map = raceMap(find('race-map-route'), find('race-map-cars'));
   const setting = (key: string) => {
     try { return localStorage.getItem('cardrive.rails.' + key); } catch { return null; }
   };
@@ -61,18 +65,54 @@ function start() {
   magnet.value = String(Number.isFinite(strength) ? Math.min(100, Math.max(0, strength)) : 50);
   const opponents = setting('rivals') ?? '0';
   rivalCount.value = ['0', '1', '2', '3'].includes(opponents) ? opponents : '0';
+  botLevel.value = botDifficulty(setting('botDifficulty'));
+  botLevel.onchange = () => rememberSetting('botDifficulty', botLevel.value);
+  const mapToggle = button('race-map-toggle');
+  const mapContents = find('race-map');
+  function showMap(visible: boolean) {
+    mapContents.hidden = !visible;
+    mapToggle.setAttribute('aria-expanded', String(visible));
+  }
+  showMap(setting('raceMap') !== 'hidden');
+  mapToggle.onclick = () => {
+    showMap(mapContents.hidden);
+    rememberSetting('raceMap', mapContents.hidden ? 'hidden' : 'visible');
+  };
+  function migrateTrack(track: Layout): Layout {
+    if ((track.lanes ?? 1) === 1) return track;
+    const shuffles = track.pieces.filter(part => part.kind === 'shuffle');
+    const where = track.pieces.indexOf(shuffles[0]);
+    if (shuffles.length !== 1 || where >= track.pieces.length - 1
+      || !(where === 0 || where === 1 && track.pieces[0].kind === 'start')) return track;
+    const updated = { ...track, pieces: [...track.pieces.filter(part => part.kind !== 'shuffle'), ...shuffles] };
+    const net = compileLayout(updated);
+    return net.closed ? { ...updated, board: track.board ? centerBoard(net) : undefined } : track;
+  }
   function showMagnet() {
     find('magnet-value').textContent = magnet.value + '% · ' + adhesion(+magnet.value).normal.toFixed(1) + ' Н';
   }
   showMagnet();
   const undo: Layout[] = [], redo: Layout[] = [];
   const dialog = find<HTMLDialogElement>('save-dialog');
-  let layout = history().find(item => item.layout.board)?.layout ?? buildTrack(222, 8, 4, 50, 16418, ['bridge', 'chicane', 'spiral', 'asyncLoop']).layout;
+  const lastTrack = history().find(item => item.layout.board)?.layout;
+  let layout = lastTrack ? migrateTrack(lastTrack) : buildTrack(222, 8, 4, 50, 16418, ['bridge', 'chicane', 'spiral', 'asyncLoop']).layout;
   let course = compileLayout(layout);
   let collision: RoadCollision | undefined;
   let driver = new Driver(course.courses, bestLap(layout), +magnet.value, course.count, 0, course.shift);
   let rivals: Driver[] = [];
+  let entrants: Driver[] = [];
   let controllers: ReturnType<typeof botController>[] = [];
+  let telemetry: ReturnType<typeof playerTelemetry> | undefined;
+  let contact: ReturnType<typeof crossingContacts> | undefined;
+  let raceDifficulty = botDifficulty(botLevel.value);
+  function prepareBots() {
+    controllers = [];
+    telemetry = undefined;
+    if (!rivals.length) return;
+    const plans = drivingPlans(course.courses, driver.magnet, course.shift);
+    controllers = rivals.map((_, index) => botController(plans, raceDifficulty, index));
+    if (raceDifficulty === 'adaptive') telemetry = playerTelemetry(plans);
+  }
   let launched = false;
   let resumable = false;
   let screen: Screen = 'menu';
@@ -88,7 +128,7 @@ function start() {
   const lan = lanPanel({
     tracks: () => [{ name: 'Текущая трасса · ' + layout.name, layout }, ...saved().map(item => ({ name: item.layout.name, layout: item.layout }))],
     launch(track, playback) {
-      const network = compileLayout(track, false);
+      const network = compileLayout(track, false, true);
       lanActive = { layout: track, network, playback };
       graphics.replace(network, track);
       open('race');
@@ -142,16 +182,26 @@ function start() {
   }
   function resetRace() {
     if (screen === 'race' && course.closed) {
-      collision ??= new RoadCollision(course.courses);
+      collision ??= new RoadCollision(course.courses, course.count > 1 ? { course: course.base, piece: layout.pieces.length - 1 } : undefined);
       resumable = true;
     }
-    driver = new Driver(course.courses, bestLap(layout), +magnet.value, course.count, 0, course.shift, collision);
+    const racing = screen === 'race' && course.closed && !lanActive;
+    const grid = racing ? startLanes(course.count) : [0];
+    driver = new Driver(course.courses, bestLap(layout), +magnet.value, course.count, grid[0], course.shift, collision);
     driver.autoRight = autoRight.checked;
     launched = false;
     const amount = Math.min(course.count - 1, +rivalCount.value || 0);
-    rivals = screen === 'race' && course.closed ? Array.from({ length: amount }, (_, index) =>
-      new Driver(course.courses, null, +magnet.value, course.count, index + 1, course.shift, collision)) : [];
-    controllers = rivals.map((_, i) => botController(course.courses, +magnet.value, .55 + i * .048));
+    rivals = racing ? grid.slice(1, amount + 1).map(lane =>
+      new Driver(course.courses, null, +magnet.value, course.count, lane, course.shift, collision)) : [];
+    raceDifficulty = botDifficulty(botLevel.value);
+    prepareBots();
+    entrants = [driver, ...rivals];
+    contact = rivals.length && course.count > 1 ? crossingContacts(entrants, layout.pieces.length - 1) : undefined;
+    if (racing) {
+      map.trace(course);
+      map.update(driver, rivals);
+      updateHud(driver, rivals);
+    }
     recordWritten = driver.best;
     budget = 0;
     hudTime = 0;
@@ -188,6 +238,7 @@ function start() {
     screen = next;
     button('restart').textContent = lanActive ? 'В комнату' : 'Перезапуск';
     fullscreen.hidden = next !== 'race' || !document.fullscreenEnabled;
+    find('race-map-panel').hidden = next !== 'race' || !!lanActive;
     button('back').hidden = !navigation.length;
     for (const name of sectionNames) find(name).hidden = name !== next;
     if (next === 'race') {
@@ -208,7 +259,7 @@ function start() {
     button('undo').disabled = undo.length === 0;
     button('redo').disabled = redo.length === 0;
     const shuffle = find('palette').querySelector<HTMLButtonElement>('[data-piece=shuffle]');
-    if (shuffle) shuffle.disabled = course.count === 1;
+    if (shuffle) shuffle.disabled = course.count === 1 || layout.pieces.some(part => part.kind === 'shuffle');
     const options = document.createDocumentFragment();
     layout.pieces.forEach((piece, i) => {
       const unsafe = course.problems.has(i);
@@ -233,12 +284,11 @@ function start() {
     editorLength.max = piece?.spline ? '12000' : '120';
     editorLength.value = piece ? String(Number(piece.length.toFixed(1))) : '';
     editorAngle.value = piece ? String(Number(piece.angle.toFixed(1))) : '';
-    button('rotate').disabled = !piece || piece.kind === 'join';
+    button('rotate').disabled = !piece || ['join', 'shuffle', 'start'].includes(piece.kind);
     button('mirror').disabled = !piece?.stock || !['turn', 'bank', 'hairpin'].includes(piece.kind);
     button('delete').disabled = !piece;
-    button('move-up').disabled = selected <= 0 || piece?.kind === 'join' || layout.pieces[selected - 1]?.kind === 'join';
-    button('move-down').disabled = selected < 0 || selected >= layout.pieces.length - 1 || piece?.kind === 'join'
-      || layout.pieces[selected + 1]?.kind === 'join';
+    button('move-up').disabled = !canMove(-1);
+    button('move-down').disabled = !canMove(1);
     button('close-track').disabled = course.closed || !layout.pieces.length;
     if (selected >= 0) graphics.focus(selected);
     note();
@@ -272,10 +322,15 @@ function start() {
     change(previous, true);
     renderEditor();
   }
+  function canMove(delta: number) {
+    const piece = layout.pieces[selected], target = layout.pieces[selected + delta];
+    const pinned = ['join', 'shuffle', 'start'];
+    return !!piece && !!target && !pinned.includes(piece.kind) && !pinned.includes(target.kind);
+  }
   function move(delta: number) {
+    if (!canMove(delta)) return;
     edit(pieces => {
       const to = selected + delta;
-      if (to < 0 || to >= pieces.length || pieces[to].kind === 'join') return;
       [pieces[selected], pieces[to]] = [pieces[to], pieces[selected]];
       selected = to;
     });
@@ -300,7 +355,7 @@ function start() {
         load.onclick = () => {
           selected = -1;
           undo.length = redo.length = 0;
-          change(item.layout, false);
+          change(migrateTrack(item.layout), false);
           open('editor');
         };
         row.append(load);
@@ -341,13 +396,18 @@ function start() {
     ink.stroke();
     add.append(icon, document.createTextNode(title));
     add.dataset.piece = kind;
-    const insertion = () => kind === 'start' ? 0 : selected >= 0 && layout.pieces[selected]?.kind !== 'join'
-      ? selected + 1 : Math.max(0, layout.pieces.findIndex(p => p.kind === 'join') < 0
-        ? layout.pieces.length : layout.pieces.findIndex(p => p.kind === 'join'));
+    const insertion = () => {
+      if (kind === 'start') return 0;
+      if (kind === 'shuffle') return layout.pieces.length;
+      const terminal = layout.pieces.findIndex(p => p.kind === 'join' || p.kind === 'shuffle');
+      const editableEnd = terminal < 0 ? layout.pieces.length : terminal;
+      return selected >= 0 ? Math.min(selected + 1, editableEnd) : editableEnd;
+    };
     add.onpointerenter = add.onfocus = () => graphics.preview(stockPiece(kind), insertion());
     add.onpointerleave = add.onblur = () => graphics.preview();
     add.onclick = () => {
       if (layout.pieces.length >= MAX_PIECES) { note('Достигнут предел числа элементов.'); return; }
+      if (kind === 'shuffle' && (course.count === 1 || layout.pieces.some(p => p.kind === 'shuffle'))) return;
       const at = insertion();
       if (kind === 'start' && layout.pieces.some(p => p.kind === kind)) { note('Старт / финиш уже добавлен.'); return; }
       edit(pieces => {
@@ -389,7 +449,8 @@ function start() {
   button('undo').onclick = () => restore(undo, redo);
   button('redo').onclick = () => restore(redo, undo);
   lanes.onchange = () => {
-    const next = { ...layout, lanes: +lanes.value };
+    const next = { ...layout, lanes: +lanes.value, pieces: +lanes.value === 1
+      ? layout.pieces.filter(piece => piece.kind !== 'shuffle') : layout.pieces };
     const fit = compileLayout(next);
     if (next.board && !fitsBoard(fit, next.board)) {
       lanes.value = String(course.count);
@@ -420,12 +481,14 @@ function start() {
     renderEditor();
   };
   button('close-track').onclick = () => {
-    const parts = layout.pieces.filter(piece => piece.kind !== 'join');
+    const tail = course.count > 1 ? layout.pieces.find(piece => piece.kind === 'shuffle') ?? stockPiece('shuffle') : undefined;
+    const parts = layout.pieces.filter(piece => piece.kind !== 'join' && piece.kind !== 'shuffle');
     const check = (pieces: Piece[]) => {
+      if (pieces.length > MAX_PIECES) return false;
       const fit = compileLayout({ ...layout, pieces });
       return fit.closed && (!layout.board || fitsBoard(fit, layout.board));
     };
-    const result = layout.board ? closeStockStraights(parts, check) : autoClose(parts, course.count, check);
+    const result = layout.board ? closeStockStraights(parts, check, tail) : autoClose(parts, course.count, check, tail);
     if (!result) {
       note('Не найден безопасный стык. Измените последние элементы или разведите участки трассы.');
       return;
@@ -582,7 +645,7 @@ function start() {
     try {
       if (file.size > 2e6) throw new Error('Файл трассы слишком большой.');
       selected = -1;
-      change(parseLayout(await file.text()), true);
+      change(migrateTrack(parseLayout(await file.text())), true);
       open('editor');
     } catch (error) { note((error as Error).message); }
     input('file').value = '';
@@ -595,9 +658,7 @@ function start() {
     redrawLabels();
     rememberSetting('magnet', magnet.value);
   };
-  magnet.onchange = () => {
-    controllers = rivals.map((_, i) => botController(course.courses, driver.magnet, .55 + i * .048));
-  };
+  magnet.onchange = prepareBots;
   rivalCount.onchange = () => rememberSetting('rivals', rivalCount.value);
   autoRight.onchange = () => {
     driver.autoRight = autoRight.checked;
@@ -747,11 +808,29 @@ function start() {
           requestAnimationFrame(animate);
           return;
         }
-        if (gas) launched = true;
+        if (gas && !launched) {
+          launched = true;
+          driver.state = 'driving';
+          for (const rival of rivals) rival.state = 'driving';
+        }
         budget += dt;
         while (budget >= 1 / 120) {
           driver.step({ gas, brake }, 1 / 120);
-          if (launched) rivals.forEach((rival, i) => rival.step(controllers[i](rival, 1 / 120), 1 / 120));
+          if (launched && rivals.length) {
+            telemetry?.update(driver, brake, 1 / 120);
+            rivals.forEach((rival, i) => {
+              const progress = raceProgress(rival);
+              let nearby = 0;
+              for (const other of entrants) {
+                if (other === rival || other.state === 'finished' || other.state === 'crashed') continue;
+                const gap = (raceProgress(other) - progress) * rival.course.length;
+                if (Math.abs(gap) < 30 && (!nearby || Math.abs(gap) < Math.abs(nearby))) nearby = gap;
+              }
+              const pressure = nearby ? (1 - Math.abs(nearby) / 30) * Math.sign(nearby) : 0;
+              rival.step(controllers[i](rival, 1 / 120, telemetry?.skill ?? .5, pressure), 1 / 120);
+            });
+            contact?.(1 / 120);
+          }
           budget -= 1 / 120;
         }
         if (driver.best !== null && driver.best !== recordWritten) {
@@ -759,7 +838,11 @@ function start() {
           bestLap(layout, driver.best);
         }
         hudTime += dt;
-        if (hudTime > .035) { hudTime = 0; updateHud(driver, rivals); }
+        if (hudTime > .035) {
+          hudTime = 0;
+          updateHud(driver, rivals);
+          if (!mapContents.hidden) map.update(driver, rivals);
+        }
       }
       graphics.frame(driver, dt, brake, screen === 'race' ? rivals : []);
     }

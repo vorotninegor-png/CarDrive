@@ -1,6 +1,7 @@
 
 import { Vector3 } from 'three';
 import type { Course } from './track';
+import { LANE_SPACE } from './network';
 
 const CELL = 7;
 const RADIUS = .23;
@@ -28,12 +29,16 @@ export class RoadCollision {
   private readonly box: Box = { center: new Vector3(), axes: [new Vector3(), new Vector3(), new Vector3()],
     half: [.83 + RADIUS, .085 + RADIUS, 0], index: 0, openStart: false, openEnd: false };
 
-  constructor(private readonly courses: Course[]) {
+  constructor(private readonly courses: Course[], private readonly flat?: { course: Course; piece: number }) {
     for (const [rail, course] of courses.entries()) for (let i = 0; i < course.points.length - 1; i += 2) {
-      const a = course.points[i].position;
-      const b = course.points[Math.min(i + 2, course.points.length - 1)].position;
-      const minimum = this.minimum.copy(a).min(b).addScalar(-1.45);
-      const maximum = this.maximum.copy(a).max(b).addScalar(1.45);
+      const wide = this.isFlat(i);
+      if (wide && rail !== 0) continue;
+      const surface = wide ? this.flat!.course : course;
+      const a = surface.points[i].position;
+      const b = surface.points[Math.min(i + 2, surface.points.length - 1)].position;
+      const expansion = 1.45 + (wide ? (courses.length - 1) * LANE_SPACE / 2 : 0);
+      const minimum = this.minimum.copy(a).min(b).addScalar(-expansion);
+      const maximum = this.maximum.copy(a).max(b).addScalar(expansion);
       const id = i * 4 + rail;
       this.walkCells(minimum, maximum, key => {
         let entries = this.grid.get(key);
@@ -43,9 +48,14 @@ export class RoadCollision {
     }
   }
 
+  private isFlat(index: number) {
+    return !!this.flat && this.flat.course.points[index].piece === this.flat.piece;
+  }
+
   private makeBox(id: number) {
-    const course = this.courses[id % 4];
     const i = Math.floor(id / 4);
+    const wide = this.isFlat(i);
+    const course = wide ? this.flat!.course : this.courses[id % 4];
     const a = course.points[i];
     const b = course.points[Math.min(i + 2, course.points.length - 1)];
     const box = this.box;
@@ -57,6 +67,7 @@ export class RoadCollision {
     right.copy(a.up).cross(tangent).normalize();
     up.copy(tangent).cross(right).normalize();
     box.center.copy(a.position).lerp(b.position, .5).addScaledVector(up, -.078);
+    box.half[0] = .83 + RADIUS + (wide ? (this.courses.length - 1) * LANE_SPACE / 2 : 0);
     box.half[2] = length / 2 + RADIUS + .07;
     box.index = i;
     box.openStart = !course.closed && i === 0;

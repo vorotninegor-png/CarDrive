@@ -81,13 +81,13 @@ export function splitStockTurn(piece: Piece): Piece[] | null {
   });
 }
 
-export function closeStockStraights(parts: Piece[], valid: (candidate: Piece[]) => boolean) {
+export function closeStockStraights(parts: Piece[], valid: (candidate: Piece[]) => boolean, tail?: Piece) {
   const route = compile(parts, false);
   const end = route.points.at(-1);
   if (!end || end.forward.z < .9999 || Math.abs(end.position.y) > .001) return null;
   const units = (value: number) => Math.abs(value / SOCKET_UNIT - Math.round(value / SOCKET_UNIT)) < .001
     ? Math.round(value / SOCKET_UNIT) : NaN;
-  const length = units(end.position.z);
+  const length = units(end.position.z + (tail?.length ?? 0));
   const offset = units(end.position.x);
   if (!Number.isFinite(offset) || !(length >= 0)) return null;
   function straights(size: number) {
@@ -104,6 +104,7 @@ export function closeStockStraights(parts: Piece[], valid: (candidate: Piece[]) 
     const b = width + Math.max(0, offset * sign);
     const candidate = [...parts, corner, ...straights(a), corner, ...straights(length),
       corner, ...straights(b), corner];
+    if (tail) candidate.push(tail);
     if (candidate.length <= MAX_PIECES && valid(candidate)) return candidate;
   }
   return null;

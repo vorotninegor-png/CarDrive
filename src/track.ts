@@ -329,13 +329,15 @@ export function intersects(points: TrackPoint[], length: number, closed: boolean
   return false;
 }
 
-export function autoClose(pieces: Piece[], width = 1, check?: (candidate: Piece[]) => boolean): Piece[] | null {
+export function autoClose(pieces: Piece[], width = 1, check?: (candidate: Piece[]) => boolean, tail?: Piece): Piece[] | null {
   const valid = check ?? ((candidate: Piece[]) => compile(candidate, true, width).closed);
   const course = compile(pieces, false, width);
-  if (course.closed && valid(pieces)) return pieces;
+  const assembled = tail ? [...pieces, tail] : pieces;
+  if (compile(assembled, false, width).closed && valid(assembled)) return assembled;
   if (!course.points.length) return null;
   const end = course.points[course.points.length - 1];
-  const start = course.points[0];
+  const first = course.points[0];
+  const start = tail ? { ...first, position: first.position.clone().addScaledVector(first.forward, -tail.length) } : first;
   const distance = end.position.distanceTo(start.position);
   for (const extra of [12, 24, 40, 64, 100, 160, 240]) {
     const handle = distance * .5 + extra;
@@ -343,7 +345,7 @@ export function autoClose(pieces: Piece[], width = 1, check?: (candidate: Piece[
       start.position.clone().addScaledVector(start.forward, -handle), start.position];
     const closing: Piece = { ...defaultPiece('join'), length: Math.min(2400, distance + handle * 1.3),
       controls: controls.map(p => p.toArray()) };
-    const candidate = [...pieces, closing];
+    const candidate = tail ? [...pieces, closing, tail] : [...pieces, closing];
     if (valid(candidate)) return candidate;
   }
   // Route around a straight or U-shaped layout using tangent-matched cubic legs.
@@ -363,7 +365,7 @@ export function autoClose(pieces: Piece[], width = 1, check?: (candidate: Piece[
         next.position.clone().addScaledVector(next.forward, -handle).toArray(), next.position.toArray(),
       ] };
     });
-    const candidate = [...pieces, ...additional];
+    const candidate = tail ? [...pieces, ...additional, tail] : [...pieces, ...additional];
     if (valid(candidate)) return candidate;
   }
   return null;

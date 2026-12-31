@@ -11,6 +11,12 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   await page.goto(pathToFileURL(resolve('index.html')).href);
   await expect(page).toHaveURL(/CarDrive\.html$/);
   await expect(page.locator('#menu')).toBeVisible();
+  const bots = page.locator('#bot-difficulty');
+  await expect(bots).toHaveValue('adaptive');
+  for (const value of ['easy', 'medium', 'hard', 'adaptive']) {
+    await bots.selectOption(value);
+    await expect(bots).toHaveValue(value);
+  }
   await expect(page.locator('#scene canvas')).toBeVisible();
   await page.screenshot({ path: info.outputPath('menu.png') });
 
@@ -48,6 +54,14 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   await generator.getByRole('button', { name: 'Играть', exact: true }).click();
   await expect(page.locator('#race')).toBeVisible();
   await expect(page.locator('#laps')).toHaveText('1 / 4');
+  const map = page.locator('#race-map');
+  await expect(map).toBeVisible();
+  const trace = page.locator('#race-map-route');
+  const initialMap = await trace.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
+  await page.getByRole('button', { name: 'Мини-карта' }).click();
+  await expect(map).toBeHidden();
+  await page.getByRole('button', { name: 'Мини-карта' }).click();
+  await expect(map).toBeVisible();
   await expect(page.locator('#race-magnet')).toHaveText('75%');
   await expect(page.locator('#placing')).toBeVisible();
   await expect(page.locator('#danger')).toContainText('0%');
@@ -67,6 +81,7 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
     }
     requestAnimationFrame(sample);
   }));
+  await expect.poll(() => trace.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL())).toBe(initialMap);
   await page.keyboard.up('w');
   await page.keyboard.press('Escape');
   const pausedTime = await page.locator('#race-time').textContent();
@@ -142,6 +157,18 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   await page.locator('#back').click();
   await completed.click();
   await expect(editor.getByRole('button', { name: 'Играть', exact: true })).toBeEnabled();
+  await editor.getByRole('button', { name: 'Новая трасса' }).click();
+  await page.locator('#editor-lanes').selectOption('2');
+  await editor.getByRole('button', { name: 'Старт / Финиш', exact: true }).click();
+  const shuffle = editor.getByRole('button', { name: 'Перемешивание', exact: true });
+  await shuffle.click();
+  await expect(shuffle).toBeDisabled();
+  await editor.getByRole('button', { name: 'Средняя прямая', exact: true }).click();
+  const last = editor.getByRole('listbox').locator('option').last();
+  await expect(last).toContainText('Перемешивание');
+  await editor.getByRole('button', { name: 'Замкнуть', exact: true }).click();
+  await expect(last).toContainText('Перемешивание');
+  await expect(editor.getByRole('button', { name: 'Играть', exact: true })).toBeEnabled();
   await page.locator('#home').click();
   await page.getByRole('button', { name: 'Генерация трассы', exact: true }).click();
   await expect(page.locator('#piece-count')).toHaveValue('1000');
@@ -162,6 +189,8 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   const retained = (await cdp.send('Performance.getMetrics')).metrics.find(metric => metric.name === 'JSHeapUsedSize')!.value;
   console.log('2500 pieces, build + race:', buildTime, 'ms · JS heap:', (largeMemory / 1048576).toFixed(1),
     'MiB · retained after GC:', (retained / 1048576).toFixed(1), 'MiB');
+  await expect(page.locator('#race-map')).toBeVisible();
+  expect(await trace.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL())).not.toBe(initialMap);
   await expect(page.locator('#error')).toBeHidden();
   expect(errors).toEqual([]);
 });

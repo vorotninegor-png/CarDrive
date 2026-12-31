@@ -38,7 +38,7 @@ function safeLayout(input: unknown) {
 }
 
 function compileRace(layout: Layout, magnet: number) {
-  const net = compileLayout(layout);
+  const net = compileLayout(layout, true, true);
   if (!net.closed) throw new Error(net.issue || 'Трасса должна быть замкнутой.');
   if (net.count < 2) throw new Error('Для мультиплеера нужны две дорожки или больше.');
   if (layout.board && !fitsBoard(net, layout.board)) throw new Error('Трасса выходит за границы площадки.');

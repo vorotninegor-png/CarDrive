@@ -17,7 +17,7 @@ if (!Number.isInteger(launcherPort) || launcherPort < 0 || launcherPort > 65535)
 const html = await readFile(new URL('./CarDrive.html', import.meta.url)).catch(() => {
   throw new Error('Поместите CarDrive.html рядом с ' + fileURLToPath(import.meta.url));
 });
-const starter = buildTrack(28, 2, 4, 50, 8731).layout;
+const starter = buildTrack(28, 2, 4, 50, 8731, [], true).layout;
 starter.name = 'Клубная трасса';
 let active;
 let starting = false;

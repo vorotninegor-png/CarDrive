@@ -53,7 +53,7 @@ describe('CarDrive 2.1', () => {
       driver.step({ gas: driver.speed < pace, brake: driver.speed > pace + .3 }, 1 / 120);
       if (driver.laps !== lap && driver.state !== 'finished') visited.push(driver.lapLane);
     }
-    expect(visited).toEqual([3, 0, 1, 2]);
+    expect(visited).toEqual([3, 2, 1, 0]);
     expect(driver.laps).toBe(4);
     expect(driver.state).toBe('finished');
   });

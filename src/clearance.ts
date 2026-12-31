@@ -30,12 +30,13 @@ function overlap(a: Span, b: Span) {
   return true;
 }
 
-export function conflicts(courses: Course[], shift: number, closed: boolean, pieces: Piece[] = []) {
+export function conflicts(courses: Course[], shift: number, closed: boolean, pieces: Piece[] = [], flatShuffle = false) {
   const grid = new Map<number, Span[]>();
   const problems = new Set<number>();
   const key = (x: number, y: number, z: number) => (x * 65536 + z) * 8192 + y;
   function neighbours(a: Span, b: Span) {
     if (a.rail === b.rail && Math.max(a.from - b.to, b.from - a.to) < 2.5) return true;
+    if (flatShuffle && a.rail !== b.rail && a.piece === b.piece && pieces[a.piece]?.kind === 'shuffle') return true;
     if (!closed) return false;
     return courses[a.rail].length - a.to + b.from < 2.5 && (a.rail + shift) % courses.length === b.rail
       || courses[b.rail].length - b.to + a.from < 2.5 && (b.rail + shift) % courses.length === a.rail;

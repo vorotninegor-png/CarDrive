@@ -196,3 +196,20 @@ dialog::backdrop { background: #050d18ad; }
   #multiplayer button, #multiplayer input, #multiplayer select { min-height: 44px; }
   #palette button, .edit-actions button { min-height: 44px; }
 }
+
+#menu label { margin-top: .75rem; }
+#race-map-panel { position: absolute; top: 77px; right: 22px; width: 156px; text-align: right; }
+#race-map-toggle { margin-bottom: 3px; font-size: .73rem; padding: .35rem .6rem; }
+#race-map { display: grid; overflow: hidden; border: 1px solid #3b566c; border-radius: 9px; background: var(--glass); }
+#race-map[hidden] { display: none; }
+#race-map canvas { grid-area: 1 / 1; width: 100%; height: auto; }
+#race:has(#race-map-panel:not([hidden])) .timing { right: 192px; }
+@media (pointer: coarse), (max-width: 640px) {
+  #race-map-panel { top: calc(max(8px, env(safe-area-inset-top)) + 48px); right: max(10px, env(safe-area-inset-right)); width: clamp(78px, 25vw, 128px); }
+  #race-map-toggle { min-height: 44px; padding: .25rem .35rem; }
+  #race:has(#race-map-panel:not([hidden])) .timing { right: calc(clamp(78px, 25vw, 128px) + 20px); }
+}
+@media (orientation: landscape) and (max-height: 500px) {
+  #race-map-panel { top: calc(var(--game-top, 4px) + 47px); right: var(--game-right, 8px); width: clamp(72px, 16vw, 112px); }
+  #race:has(#race-map-panel:not([hidden])) .timing { right: calc(var(--game-right, 8px) + clamp(72px, 16vw, 112px) + 8px); }
+}
