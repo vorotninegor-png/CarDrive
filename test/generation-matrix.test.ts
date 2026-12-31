@@ -78,6 +78,13 @@ it('uses the infield on 400-piece circuits, including routes with chosen modules
   for (const seed of [16418, 98765, 46219]) {
     for (const selection of [[], ['flat45', 'mergeTaper', 'bridge']] as const) {
       const { layout, network } = buildTrack(400, 10, 4, 75, seed, selection);
+      const turns = layout.pieces.filter(piece => piece.kind === 'flat45' || piece.kind === 'bank45');
+      const bridges = layout.pieces.filter(piece => piece.kind === 'bridge');
+      expect(turns.length).toBeGreaterThanOrEqual(selection.length ? 2 : 8);
+      expect(bridges.length).toBeGreaterThanOrEqual(1);
+      expect(turns.every(piece => piece.stock && piece.radius === 28)).toBe(true);
+      expect(bridges.every(piece => piece.stock && piece.length === 84)).toBe(true);
+      expect(fitsBoard(network, layout.board!)).toBe(true);
       expect(network.closed).toBe(true);
       expect(network.problems.size).toBe(0);
       expect(layout.pieces.length).toBeGreaterThanOrEqual(400);

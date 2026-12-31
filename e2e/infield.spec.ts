@@ -14,7 +14,12 @@ test('previews and races the seeded 400-piece infield circuit offline', async ({
   await page.locator('#track-seed').fill('16418');
   await page.locator('#run-generation').click();
   await expect(page.locator('#generate-info')).toContainText('400 элементов · сложность 10 · 4 дор. · замкнута');
-  await page.screenshot({ path: info.outputPath('infield.png') });
+  await page.screenshot({ path: info.outputPath('infield-16418.png') });
+  await page.locator('#track-seed').fill('98765');
+  await page.locator('#run-generation').click();
+  await expect(page.locator('#run-generation')).toBeEnabled();
+  await expect(page.locator('#generate-info')).toContainText('400 элементов · сложность 10 · 4 дор. · замкнута');
+  await page.screenshot({ path: info.outputPath('infield-98765.png') });
 
   await page.locator('#generate').getByRole('button', { name: 'Играть', exact: true }).click();
   await page.keyboard.down('w');

@@ -6,8 +6,8 @@ import { firstUnsafeBoost, safeBoost } from './boost-safety';
 import { BOARD_SIZE, centerBoard, fitsBoard } from './board';
 import { isDriveable } from './dynamics';
 import { compileLayout, type Network } from './network';
-import { CORNER_CUT, splitStockTurn, stockPiece, straightUnits, turnKinds } from './stock';
-import { CLOSURE_BUDGET, kinds, MAX_PIECES, MIN_PIECES, generatorPalette, palette, type Kind, type Layout, type Piece } from './track';
+import { CORNER_CUT, SOCKET_UNIT, splitStockTurn, stockPiece, straightUnits, turnKinds } from './stock';
+import { compile, CLOSURE_BUDGET, kinds, MAX_PIECES, MIN_PIECES, generatorPalette, palette, type Kind, type Layout, type Piece } from './track';
 
 export type Generated = { layout: Layout; network: Network };
 type Point = [number, number];
@@ -78,16 +78,26 @@ function footprint(count: number, level: number, quantum: number, entrance: numb
   return { points, crossing: -1 };
 }
 
-function wovenFootprint(count: number, level: number, random: () => number, addHairpin: boolean, side: number) {
-  const rows = Math.min(12, 6 + 2 * Math.floor(count / 120) + (level >= 8 && count >= 130 ? 2 : 0) + (count >= 200 ? 2 : 0));
+function wovenFootprint(count: number, level: number, random: () => number, addHairpin: boolean, side: number, staggered = false) {
+  const rows = Math.min(staggered && count < 800 ? 8 : 12, 6 + 2 * Math.floor(count / 120) + (level >= 8 && count >= 130 ? 2 : 0) + (count >= 200 ? 2 : 0));
   const center = Math.floor(side / 2) - 16 + Math.floor(random() * 32);
   const bands = rows - 1;
   const spans = Math.floor((side - 4 - bands * 4) / 8);
   const heights = [0];
   for (let i = 1; i < rows; i++) heights.push(i * 4 + 8 * Math.round(i * spans / bands));
+  if (staggered) {
+    // Give the diagonal connections room without moving the underpass sockets off their grid.
+    for (let i = 1; i < rows - 1; i++) {
+      const offset = 8 * (Math.floor(random() * 5) - 2);
+      const min = heights[i - 1] + CUTS + 8;
+      const max = heights[i + 1] - CUTS - 8;
+      if (heights[i] + offset >= min && heights[i] + offset <= max) heights[i] += offset;
+    }
+  }
   const height = heights.at(-1)!;
   const widths = Array.from({ length: rows - 1 }, (_, i) => {
-    const outer = i % 2 ? 8 + Math.floor(random() * 38) : side - 50 + Math.floor(random() * 49);
+    const margin = Math.floor(random() * (staggered ? 82 : 44));
+    const outer = i % 2 ? 8 + margin : side - 8 - margin;
     const sign = i % 2 ? -1 : 1;
     return center + sign * (3 + 8 * Math.round((Math.abs(outer - center) - 3) / 8));
   });
@@ -105,6 +115,55 @@ function wovenFootprint(count: number, level: number, random: () => number, addH
     crossings.push({ edge: points.length - 1, offset: height - heights[row], elevated: false });
   }
   return { points, crossing: -1, crossings };
+}
+
+function crossedFootprint(random: () => number, side: number) {
+  const width = () => Math.floor(side * (.39 + random() * .10));
+  const height = () => Math.floor(side * (.40 + random() * .09));
+  const right = width(), left = width(), north = height(), south = height();
+  const notch = (edge: number, depth: number) => {
+    const near = Math.round(edge * (.28 + random() * .10));
+    return [near, near + CUTS + 12 + Math.floor(random() * 15), Math.round(depth * (.34 + random() * .36))];
+  };
+  const [rn, rf, rd] = notch(right, north);
+  const [ln, lf, ld] = notch(left, south);
+  const points: Point[] = [[right, 0], [right, north], [rf, north], [rf, rd], [rn, rd], [rn, north], [0, north],
+    [0, -south], [-ln, -south], [-ln, -ld], [-lf, -ld], [-lf, -south], [-left, -south], [-left, 0]];
+  const crossings: Crossing[] = [{ edge: 6, offset: north, elevated: false },
+    { edge: points.length - 1, offset: left, elevated: true }];
+  return { points, crossing: -1, crossings };
+}
+
+function diagonalLinks(plan: Slot[], lanes: number, level: number, random: () => number): Slot[] | undefined {
+  const kind = level >= 7 && random() < .65 ? 'bank45' : 'flat45';
+  const sign = random() < .5 ? 1 : -1;
+  const diagonal = random() < .45 ? 'long' : 'straight';
+  const bend = (direction: number) => [
+    stockPiece(kind, direction), stockPiece(diagonal), stockPiece(kind, -direction),
+    stockPiece(kind, -direction), stockPiece(diagonal), stockPiece(kind, direction),
+  ];
+  // Opposite headings cancel the equal socket advance, including its fractional part.
+  const advance = compile(bend(sign), false, lanes).points.at(-1)!.position.z;
+  const span = Math.round(advance / SOCKET_UNIT);
+  let heading = 0;
+  const slots: { index: number; heading: number; size: number }[] = [];
+  for (const [index, slot] of plan.entries()) {
+    if ('size' in slot) {
+      if (slot.size >= span) slots.push({ index, heading, size: slot.size });
+    } else if (slot.piece.kind === 'turn' || slot.piece.kind === 'bank' || slot.piece.kind === 'hairpin') {
+      heading = (heading + slot.piece.angle + 360) % 360;
+    }
+  }
+  const pairs = slots.flatMap(a => slots.filter(b => b.index > a.index && (a.heading + 180) % 360 === b.heading)
+    .map(b => ({ a, b, score: random() })));
+  const pair = pairs.sort((a, b) => a.score - b.score)[0];
+  if (!pair) return;
+  const change = (slot: typeof pair.a, direction: number): Slot[] => {
+    const before = Math.floor((slot.size - span) * (.15 + random() * .7));
+    return [{ size: before }, ...bend(direction).map(piece => ({ piece })), { size: slot.size - span - before }];
+  };
+  return plan.flatMap((slot, index) => index === pair.a.index ? change(pair.a, sign)
+    : index === pair.b.index ? change(pair.b, random() < .5 ? 1 : -1) : [slot]);
 }
 
 function gcd(a: number, b: number): number { return b ? gcd(b, a % b) : a; }
@@ -370,7 +429,8 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
   const expandedSide = routeSide(count, legacyShuffle);
   const expandedAttempts = expandedSide > COMPACT_SIDE && attempts === 30 ? 3 : 0;
   const preferInfield = !legacyShuffle && level >= 3 && count >= 180 && attempts === 30;
-  const infieldAttempts = preferInfield ? 6 : 0;
+  const diagonalAttempts = preferInfield ? 10 : 0;
+  const infieldAttempts = preferInfield ? diagonalAttempts + 6 : 0;
   const preferredAttempts = expandedAttempts + infieldAttempts;
   for (let pass = 0; pass < attempts + preferredAttempts; pass++) {
     const preferred = pass < preferredAttempts;
@@ -378,6 +438,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     const attempt = preferred ? pass : pass - preferredAttempts;
     const sideLimit = expanded ? expandedSide : COMPACT_SIDE;
     const checkInfield = preferred && preferInfield;
+    const useDiagonalLinks = checkInfield && attempt < diagonalAttempts && !required.has('hairpin');
     yield pass + 1;
     const random = makeRandom(seed + attempt * 4099);
     if (!legacyShuffle && [...required].some(kind => routeTurns.includes(kind) || isElevationModule(kind))) {
@@ -423,8 +484,11 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     const useRectangle = !checkInfield && attempt >= 12 && attempt % 3 !== 2;
     const woven = (count >= 70 || required.has('hairpin') && count >= 32) && (level >= 3 || required.has('bridge'))
       && choices.includes('bridge') && (checkInfield || attempt % 7 < 5) && !useRectangle
-      ? wovenFootprint(count, level, random, required.has('hairpin'), sideLimit) : undefined;
-    let shape = woven ?? (useRectangle ? rectangle(count - entry.length, entrance, choices, required.has('hairpin') && !required.has('turn') && !required.has('bank'))
+      ? wovenFootprint(count, level, random, required.has('hairpin'), sideLimit, useDiagonalLinks) : undefined;
+    const crossed = useDiagonalLinks && attempt % 3 !== seed % 3 && choices.includes('bridge')
+      ? crossedFootprint(random, sideLimit) : undefined;
+    const interior = crossed ?? woven;
+    let shape = interior ?? (useRectangle ? rectangle(count - entry.length, entrance, choices, required.has('hairpin') && !required.has('turn') && !required.has('bank'))
       : footprint(count, level, quantum, entrance, attempt, random, sideLimit));
     if (!woven && !useRectangle && required.has('hairpin') && attempt % 8 === 7) {
       const side = CUTS + quantum * Math.min(Math.floor((sideLimit - CUTS) / quantum), Math.ceil((entrance + count * (2 + attempt % 5)) / quantum));
@@ -440,14 +504,16 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     }
     const plan = connect(shape.points, shape.crossing, entry, () =>
       level >= 3 && random() < (level - 2) / 12 ? turnKinds[1] : turnKinds[0],
-    required.has('hairpin') || level >= 6, features, safe.includes('straight') ? (woven ? [stockPiece('straight'), stockPiece('straight')] : [stockPiece('straight')])
+    required.has('hairpin') || level >= 6, features, safe.includes('straight') ? (interior ? [stockPiece('straight'), stockPiece('straight')] : [stockPiece('straight')])
       : safe.includes('long') ? [stockPiece('long')]
-      : safe.includes('short') ? Array.from({ length: 8 }, () => stockPiece('short')) : [], woven?.crossings ?? []);
+      : safe.includes('short') ? Array.from({ length: 8 }, () => stockPiece('short')) : [], interior?.crossings ?? []);
     const mandatory = plan && reserve(plan, required, attempt, lanes);
     if (!mandatory) continue;
-    const decorated = woven && attempt < 10 ? decorate(mandatory, choices, level, random) : mandatory;
+    const linked = useDiagonalLinks ? diagonalLinks(mandatory, lanes, level, random) : mandatory;
+    if (!linked) continue;
+    const decorated = interior && attempt < 10 ? decorate(linked, choices, level, random) : linked;
     let pieces = fill(decorated, count, choices, level, random)
-      ?? (decorated === mandatory ? null : fill(mandatory, count, choices, level, random));
+      ?? (decorated === linked ? null : fill(linked, count, choices, level, random));
     if (!pieces && count <= 40) {
       const base = fill(mandatory, count - 1, choices, level, random);
       if (base) {
