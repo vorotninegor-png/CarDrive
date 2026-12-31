@@ -53,7 +53,8 @@ function start() {
   const autoRight = input('auto-right');
   const rivalCount = find<HTMLSelectElement>('rival-count');
   const botLevel = find<HTMLSelectElement>('bot-difficulty');
-  const map = raceMap(find('race-map-route'), find('race-map-cars'));
+  const mapContents = find('race-map');
+  const map = raceMap(mapContents, find('race-map-route'), find('race-map-cars'));
   const setting = (key: string) => {
     try { return localStorage.getItem('cardrive.rails.' + key); } catch { return null; }
   };
@@ -68,7 +69,19 @@ function start() {
   botLevel.value = botDifficulty(setting('botDifficulty'));
   botLevel.onchange = () => rememberSetting('botDifficulty', botLevel.value);
   const mapToggle = button('race-map-toggle');
-  const mapContents = find('race-map');
+  const mapRatio = find<HTMLSelectElement>('map-ratio');
+  const savedRatio = setting('mapRatio');
+  mapRatio.value = Array.from(mapRatio.options).some(option => option.value === savedRatio) ? savedRatio! : 'auto';
+  function applyMapRatio() {
+    const panel = find('race');
+    if (mapRatio.value === 'auto') panel.style.removeProperty('--map-ratio');
+    else {
+      const [width, height] = mapRatio.value.split(':').map(Number);
+      panel.style.setProperty('--map-ratio', String(width / height));
+    }
+  }
+  applyMapRatio();
+  mapRatio.onchange = () => { applyMapRatio(); rememberSetting('mapRatio', mapRatio.value); };
   function showMap(visible: boolean) {
     mapContents.hidden = !visible;
     mapToggle.setAttribute('aria-expanded', String(visible));

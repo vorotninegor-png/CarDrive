@@ -15,11 +15,10 @@ test('holds and releases the pedals on a phone in portrait and landscape', async
   const map = page.locator('#race-map');
   await expect(map).toBeVisible();
   const route = page.locator('#race-map-route');
-  const pixels = await route.evaluate((canvas: HTMLCanvasElement) => {
+  await expect.poll(() => route.evaluate((canvas: HTMLCanvasElement) => {
     const data = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data;
     return data.some((value, index) => index % 4 === 3 && value > 0);
-  });
-  expect(pixels).toBe(true);
+  })).toBe(true);
 
   const cdp = await page.context().newCDPSession(page);
   async function press(pedal: typeof gas) {

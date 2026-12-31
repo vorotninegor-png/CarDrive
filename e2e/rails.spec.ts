@@ -8,6 +8,7 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   const errors: string[] = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(pathToFileURL(resolve('index.html')).href);
   await expect(page).toHaveURL(/CarDrive\.html$/);
   await expect(page.locator('#menu')).toBeVisible();
@@ -23,6 +24,8 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   await page.getByRole('button', { name: 'Настройки', exact: true }).click();
   await page.locator('#magnet').fill('75');
   await page.locator('#rival-count').selectOption('2');
+  await expect(page.locator('#map-ratio')).toHaveValue('auto');
+  await page.locator('#map-ratio').selectOption('16:9');
   await page.locator('#quality').selectOption('fast');
   await page.locator('#resolution').selectOption('0.75');
   await page.locator('#auto-right').uncheck();
@@ -57,6 +60,10 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   const map = page.locator('#race-map');
   await expect(map).toBeVisible();
   const trace = page.locator('#race-map-route');
+  await expect.poll(async () => (await map.boundingBox())!.width).toBeGreaterThanOrEqual(468);
+  const rect = (await map.boundingBox())!;
+  expect(rect.width / rect.height).toBeCloseTo(16 / 9, 1);
+  await expect.poll(() => trace.evaluate((canvas: HTMLCanvasElement) => canvas.width)).toBeGreaterThanOrEqual(466);
   const initialMap = await trace.evaluate((canvas: HTMLCanvasElement) => canvas.toDataURL());
   await page.getByRole('button', { name: 'Мини-карта' }).click();
   await expect(map).toBeHidden();
@@ -136,6 +143,7 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   await page.reload();
   await page.getByRole('button', { name: 'Настройки', exact: true }).click();
   await expect(page.locator('#quality')).toHaveValue('fast');
+  await expect(page.locator('#map-ratio')).toHaveValue('16:9');
   await expect(page.locator('#resolution')).toHaveValue('0.75');
   await expect(page.locator('#auto-right')).not.toBeChecked();
   await expect(page.locator('#rival-count')).toHaveValue('2');

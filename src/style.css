@@ -198,18 +198,35 @@ dialog::backdrop { background: #050d18ad; }
 }
 
 #menu label { margin-top: .75rem; }
-#race-map-panel { position: absolute; top: 77px; right: 22px; width: 156px; text-align: right; }
+#race {
+  --map-top: 77px;
+  --map-right: 22px;
+  --map-width: clamp(156px, 33vw, 624px);
+  --map-ratio: calc(4 / 3);
+  --map-size: min(var(--map-width), calc(max(112px, 100dvh - 320px) * var(--map-ratio)));
+}
+#race-map-panel {
+  position: absolute;
+  top: var(--map-top);
+  right: var(--map-right);
+  width: var(--map-size);
+  text-align: right;
+}
 #race-map-toggle { margin-bottom: 3px; font-size: .73rem; padding: .35rem .6rem; }
-#race-map { display: grid; overflow: hidden; border: 1px solid #3b566c; border-radius: 9px; background: var(--glass); }
-#race-map[hidden] { display: none; }
-#race-map canvas { grid-area: 1 / 1; width: 100%; height: auto; }
-#race:has(#race-map-panel:not([hidden])) .timing { right: 192px; }
+#race-map { position: relative; aspect-ratio: var(--map-ratio); overflow: hidden; border: 1px solid #3b566c; border-radius: 9px; background: var(--glass); }
+#race-map canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#race:has(#race-map-panel:not([hidden])) .timing { right: calc(var(--map-right) + max(var(--map-size, 0px), 96px) + 8px); }
+#race:has(#race-map-panel:not([hidden]) #race-map[hidden]) .timing { right: calc(var(--map-right) + 96px); }
 @media (pointer: coarse), (max-width: 640px) {
-  #race-map-panel { top: calc(max(8px, env(safe-area-inset-top)) + 48px); right: max(10px, env(safe-area-inset-right)); width: clamp(78px, 25vw, 128px); }
+  #race { --map-top: calc(max(8px, env(safe-area-inset-top)) + 48px); --map-right: max(10px, env(safe-area-inset-right)); --map-width: clamp(78px, 25vw, 128px); }
   #race-map-toggle { min-height: 44px; padding: .25rem .35rem; }
-  #race:has(#race-map-panel:not([hidden])) .timing { right: calc(clamp(78px, 25vw, 128px) + 20px); }
 }
 @media (orientation: landscape) and (max-height: 500px) {
-  #race-map-panel { top: calc(var(--game-top, 4px) + 47px); right: var(--game-right, 8px); width: clamp(72px, 16vw, 112px); }
-  #race:has(#race-map-panel:not([hidden])) .timing { right: calc(var(--game-right, 8px) + clamp(72px, 16vw, 112px) + 8px); }
+  #race {
+    --map-top: calc(var(--game-top, 4px) + 47px);
+    --map-right: var(--game-right, 8px);
+    --map-width: clamp(72px, 16vw, 112px);
+    --map-ratio: calc(16 / 9);
+    --map-size: min(var(--map-width), calc(max(54px, 100dvh - 176px) * var(--map-ratio)));
+  }
 }
