@@ -2,12 +2,14 @@
 import {
   ACESFilmicToneMapping, Box3, Quaternion, DoubleSide, Float32BufferAttribute, BoxGeometry, BufferGeometry, Color, CylinderGeometry, DirectionalLight,
   CanvasTexture, FogExp2, GridHelper, Group, HemisphereLight, InstancedMesh, Line, LineSegments, LineBasicMaterial, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial,
-  Object3D, PerspectiveCamera, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, TOUCH, Vector2, Vector3, WebGLRenderer,
+  Object3D, PCFShadowMap, PerspectiveCamera, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, TOUCH, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { skyView } from './sky-view';
+import { surfaceGrain } from './surface-texture';
 import { worldView } from './world-view';
 import type { BoostPads } from './boost-pads';
 import { BOARD_SIZE } from './board';
@@ -23,7 +25,11 @@ const deck = new BoxGeometry();
 const rail = new MeshStandardMaterial({ color: 0xcec8b8, metalness: .44, roughness: .32, side: DoubleSide });
 const slotMaterial = new MeshStandardMaterial({ color: 0x0b0d10, roughness: .86, side: DoubleSide });
 const curbMaterial = new MeshStandardMaterial({ roughness: .6, vertexColors: true, side: DoubleSide });
-const decking = new MeshStandardMaterial({ roughness: .55, metalness: .18, vertexColors: true, side: DoubleSide });
+const roadGrain = surfaceGrain(582101, .66);
+const decking = new MeshStandardMaterial({ roughness: .90, roughnessMap: roadGrain, metalness: .08, vertexColors: true, side: DoubleSide });
+const detailedDecking = decking.clone();
+detailedDecking.bumpMap = roadGrain;
+detailedDecking.bumpScale = .014;
 const tunnelShell = new MeshStandardMaterial({ color: 0x41546c, roughness: .69, side: DoubleSide });
 const sleepers = new MeshStandardMaterial({ color: 0x292b2d, roughness: .78, side: DoubleSide });
 export const elementColors: Partial<Record<Kind, number>> = {
@@ -90,6 +96,8 @@ export function view(host: HTMLElement) {
   scene.fog = mist;
   const world = worldView();
   scene.add(world.root);
+  const sky = skyView();
+  scene.add(sky.mesh);
   const ambience = new Color();
   const grid = new GridHelper(BOARD_SIZE, 42, 0xa49e9a, 0xbdb6af);
   grid.position.y = -.67;
@@ -122,6 +130,15 @@ export function view(host: HTMLElement) {
   key.position.set(-14, 30, 11);
   const rim = new DirectionalLight(0xe4ecf7, .65);
   rim.position.set(8, 6, -30);
+  key.shadow.mapSize.set(1024, 1024);
+  key.shadow.camera.left = key.shadow.camera.bottom = -38;
+  key.shadow.camera.top = key.shadow.camera.right = 38;
+  key.shadow.camera.far = 148;
+  key.shadow.bias = -.00014;
+  key.shadow.normalBias = .09;
+  key.shadow.radius = 3;
+  renderer.shadowMap.type = PCFShadowMap;
+  scene.add(key.target);
   scene.add(key, rim, new HemisphereLight(0xfff3e7, 0x605c58, 1.65));
   const camera = new PerspectiveCamera(63, 1, .045, 900);
   const orbit = new OrbitControls(camera, renderer.domElement);
@@ -133,6 +150,9 @@ export function view(host: HTMLElement) {
   const model = toy();
   const opponents = carColors.slice(1).map(color => toy(color));
   scene.add(model.car, ...opponents.map(toy => toy.car));
+  for (const vehicle of [model, ...opponents]) vehicle.car.traverse(part => {
+    if (part instanceof Mesh) { part.castShadow = true; part.receiveShadow = true; }
+  });
   const raycaster = new Raycaster();
   const pointer = new Vector2();
   const selectorGeometry = new BufferGeometry();
@@ -295,13 +315,21 @@ export function view(host: HTMLElement) {
     const floor = new BufferGeometry();
     floor.setAttribute('position', new Float32BufferAttribute(surfaces.positions, 3));
     floor.setAttribute('color', new Float32BufferAttribute(surfaces.colors, 3));
+    const uv = new Float32Array(surfaces.positions.length / 3 * 2);
+    for (let i = 0; i < surfaces.positions.length; i += 3) {
+      uv[i / 3 * 2] = surfaces.positions[i] / 3.4;
+      uv[i / 3 * 2 + 1] = (surfaces.positions[i + 2] + .4 * surfaces.positions[i + 1]) / 3.4;
+    }
+    floor.setAttribute('uv', new Float32BufferAttribute(uv, 2));
     floor.setIndex(surfaces.indices);
     floor.computeVertexNormals();
     const strips = new BufferGeometry();
     strips.setAttribute('position', new Float32BufferAttribute(guides.positions, 3));
     strips.setIndex(guides.indices);
     strips.computeVertexNormals();
-    const road = new Mesh(floor, decking);
+    const road = new Mesh(floor, detailed ? detailedDecking : decking);
+    road.receiveShadow = true;
+    road.castShadow = detailed;
     road.userData.segment = { from: chunk.from, stride };
     group.add(road, new Mesh(strips, rail));
     for (const [shape, material] of [[fascia, sleepers], [slot, slotMaterial], [edges, curbMaterial]] as const) {
@@ -535,7 +563,8 @@ export function view(host: HTMLElement) {
     const sunlight = layout.world?.time === 'cycle' ? .5 + .5 * Math.cos(time / 24)
       : layout.world?.time === 'night' ? .09 : layout.world?.time === 'sunset' ? .53 : 1;
     key.intensity = .32 + 2.08 * sunlight;
-    ambience.setHex(0x121e3a).lerp(tint.setHex(layout.world?.time === 'sunset' ? 0xb88b7b : 0x73716f), sunlight);
+    const landscape = layout.world?.theme && layout.world.theme !== 'empty';
+    ambience.setHex(0x121e3a).lerp(tint.setHex(layout.world?.time === 'sunset' ? 0xdba581 : landscape ? 0xc2d9e9 : 0x73716f), sunlight);
     (scene.background as Color).copy(ambience);
     mist.color.copy(ambience);
     mist.density = worldEffects && layout.world?.weather === 'fog' ? .016 : .003;
@@ -633,6 +662,18 @@ export function view(host: HTMLElement) {
       }
       chunk.low.visible = visible && !high;
     }
+    const dynamicShadows = Boolean(landscape && worldEffects && !overview && detail && !mobile && sunlight > .25
+      && layout.world?.quality === 'high');
+    renderer.shadowMap.enabled = dynamicShadows;
+    key.castShadow = dynamicShadows;
+    const sunAzimuth = layout.world?.time === 'cycle' ? time / 24 : .76;
+    key.position.set(-41 * Math.cos(sunAzimuth), 55 * sunlight + 13, 41 * Math.sin(sunAzimuth));
+    if (dynamicShadows) {
+      key.target.position.set(Math.round(camera.position.x * 4) / 4, camera.position.y - 2, Math.round(camera.position.z * 4) / 4);
+      key.position.add(key.target.position);
+    } else key.target.position.set(0, 0, 0);
+    sky.mesh.visible = Boolean(landscape);
+    if (sky.mesh.visible) sky.frame(camera.position, sunlight, time, ambience, worldEffects && !overview && layout.world?.quality === 'high');
     renderer.render(scene, camera);
   }
 

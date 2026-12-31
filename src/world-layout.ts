@@ -100,16 +100,25 @@ export function worldObjects(network: Network, options: WorldSettings, board: [n
     }
   }
   const limit = Math.round(options.density * (options.quality === 'low' ? 3 : 7));
+  const habitat = randomWorld(options.seed + ':habitat');
+  const phases = [habitat() * 7, habitat() * 7];
+  const roadside = new Set<DecorKind>(['stand', 'fence', 'lamp', 'banner', 'marshal', 'tower']);
   for (let attempt = 0; attempt < limit * 5 && objects.length < limit; attempt++) {
     const kind = types[Math.floor(rng() * types.length)];
     if (plants.has(kind) && rng() * 100 > options.foliage) continue;
     if (kind === 'ridge' && rng() * 100 > options.terrain) continue;
     const point = sample[Math.floor(rng() * sample.length)];
-    const angle = rng() * Math.PI * 2;
-    const radius = 5 + rng() * (kind === 'ridge' ? 110 : 52);
+    const trackside = theme === 'circuit' && roadside.has(kind) && point;
+    const side = rng() < .5 ? -1 : 1;
+    const heading = point ? Math.atan2(point.forward.x, point.forward.z) : 0;
+    const axis = trackside ? -heading + (side < 0 ? Math.PI : 0) : rng() * Math.PI * 2;
+    const angle = trackside ? heading + Math.PI / 2 * side : axis;
+    const radius = trackside ? 8 + rng() * 24 : 5 + rng() * (kind === 'ridge' ? 110 : 52);
     const acrossBoard = !['circuit', 'city', 'industrial'].includes(theme) && rng() < .38;
-    const x = acrossBoard ? board[0] + (rng() - .5) * 792 : (point?.position.x ?? board[0]) + Math.cos(angle) * radius;
-    const z = acrossBoard ? board[1] + (rng() - .5) * 792 : (point?.position.z ?? board[1]) + Math.sin(angle) * radius;
+    const x = acrossBoard ? board[0] + (rng() - .5) * 792 : (point?.position.x ?? board[0]) + Math.cos(axis) * radius;
+    const z = acrossBoard ? board[1] + (rng() - .5) * 792 : (point?.position.z ?? board[1]) + Math.sin(axis) * radius;
+    const cover = .5 + .5 * Math.sin(x / 46 + phases[0] + Math.cos(z / 68)) * Math.cos(z / 53 + phases[1]);
+    if (plants.has(kind) && rng() > (kind === 'grass' || kind === 'flower' ? 1 - .65 * cover : .12 + .88 * cover ** 2)) continue;
     const scale = .65 + rng() * (kind === 'ridge' ? 1 + options.terrain / 100 : .75);
     const object = { kind, x, z, angle, scale };
     if (Math.abs(x - board[0]) > 412 || Math.abs(z - board[1]) > 412 || !free(object)) continue;

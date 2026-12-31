@@ -78,13 +78,14 @@ export function trackSupports(network: Network, kinds: readonly Kind[], floor: n
     }));
   }
 
-  const width = network.count * ROAD_HALF_WIDTH * 2;
   const basis = new Matrix4();
   let last = -Infinity;
   for (let i = 0; i + 1 < base.points.length; i++) {
     const p = base.points[i];
     if (p.gap || p.s - last < (p.position.y > .7 ? 9 : 16) || p.up.y < .75 || !table && p.position.y < .7
       || skipFrames.has(kinds[p.piece])) continue;
+    const first = network.courses[0].points[i].position, lastRail = network.courses[network.count - 1].points[i].position;
+    const width = Math.abs(first.clone().sub(lastRail).dot(p.right)) + ROAD_HALF_WIDTH * 2;
     const beam: SupportBox = {
       center: p.position.clone().addScaledVector(p.up, -DECK_DEPTH - .10),
       size: new Vector3(width * .95, .15, .46),

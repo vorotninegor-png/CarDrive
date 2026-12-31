@@ -147,3 +147,16 @@ it('conserves horizontal flight velocity and lands across the intended speed ran
     });
   }
 });
+
+it('retains custom launch and landing planes when importing a track', async () => {
+  const { parseLayout } = await import('../src/storage');
+  const jump = { ...stockPiece('swapJump'), jumpAngles: { launch: 4, landing: -2 } };
+  const layout = parseLayout(JSON.stringify({ format: 'cardrive-track-1', name: 'Углы', pieces: [jump] }));
+  expect(layout.pieces[0].jumpAngles).toEqual(jump.jumpAngles);
+  const net = compileLayout(layout);
+  const points = net.courses[0].points;
+  const lip = points.findIndex(p => p.gap);
+  const landing = points.findIndex((p, index) => index > lip && !p.gap);
+  expect(Math.atan2(points[lip - 4].forward.y, points[lip - 4].forward.z) * 180 / Math.PI).toBeCloseTo(4, 3);
+  expect(Math.atan2(points[landing + 4].forward.y, points[landing + 4].forward.z) * 180 / Math.PI).toBeCloseTo(-2, 3);
+});

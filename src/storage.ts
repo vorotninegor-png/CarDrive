@@ -3,17 +3,17 @@ import { decorNames, parseWorld, type Decoration } from './world-layout';
 import { CLOSURE_BUDGET, MAX_PIECES, kinds, type Layout, type Piece, type Kind } from './track';
 
 export interface SavedTrack { id: string; date: number; layout: Layout }
-type PackedPiece = [Kind, number, number, number, number[][]?, number?, number?, number?, boolean?, Piece['spline']?, true?];
+type PackedPiece = [Kind, number, number, number, number[][]?, number?, number?, number?, boolean?, Piece['spline']?, true?, Piece['jumpAngles']?];
 type PackedTrack = [string, number, string, PackedPiece[], number?, Layout['board']?, Layout['world']?, Decoration[]?];
 const PREFIX = 'cardrive.rails.v2.';
 const pack = (tracks: SavedTrack[]) => JSON.stringify(tracks.map(({ id, date, layout }) =>
-  [id, date, layout.name, layout.pieces.map(p => [p.kind, p.length, p.angle, p.rotation, p.controls, p.rise, p.radius, p.bank, p.localControls, p.spline, p.stock]), layout.lanes, layout.board, layout.world, layout.decorations]));
+  [id, date, layout.name, layout.pieces.map(p => [p.kind, p.length, p.angle, p.rotation, p.controls, p.rise, p.radius, p.bank, p.localControls, p.spline, p.stock, p.jumpAngles]), layout.lanes, layout.board, layout.world, layout.decorations]));
 function read(key: string): SavedTrack[] {
   try {
     return (JSON.parse(localStorage.getItem(PREFIX + key) ?? '[]') as PackedTrack[]).map(([id, date, name, pieces, lanes, board, world, decorations]) => ({
-      id, date, layout: { name, lanes: lanes ?? 1, board: board ?? undefined, world: world ?? undefined, decorations: decorations ?? undefined, pieces: pieces.map(([kind, length, angle, rotation, controls, rise, radius, bank, localControls, spline, stock]) => ({
+      id, date, layout: { name, lanes: lanes ?? 1, board: board ?? undefined, world: world ?? undefined, decorations: decorations ?? undefined, pieces: pieces.map(([kind, length, angle, rotation, controls, rise, radius, bank, localControls, spline, stock, jumpAngles]) => ({
         kind, length, angle, rotation, controls: controls ?? undefined, rise: rise ?? undefined,
-        radius: radius ?? undefined, bank: bank ?? undefined, localControls: localControls || undefined, spline: spline ?? undefined, stock: stock === true || undefined,
+        radius: radius ?? undefined, bank: bank ?? undefined, localControls: localControls || undefined, spline: spline ?? undefined, stock: stock === true || undefined, jumpAngles: jumpAngles ?? undefined,
       })) },
     }));
   } catch {
@@ -73,9 +73,15 @@ export function parseLayout(text: string): Layout {
     if (p.rise !== undefined && (!Number.isFinite(p.rise) || Math.abs(p.rise) > 80)) throw new Error('Недопустимый перепад высоты.');
     if (p.radius != null && (!Number.isFinite(p.radius) || p.radius < 2 || p.radius > 500)
       || p.bank != null && (!Number.isFinite(p.bank) || p.bank < 0 || p.bank > 75)) throw new Error('Недопустимый радиус или наклон.');
+    if (p.jumpAngles !== undefined && (p.kind !== 'swapJump' || !p.jumpAngles
+      || typeof p.jumpAngles.launch !== 'number' || typeof p.jumpAngles.landing !== 'number'
+      || Math.abs(p.jumpAngles.launch) > 12 || Math.abs(p.jumpAngles.landing) > 12
+      || ![p.jumpAngles.launch, p.jumpAngles.landing].every(Number.isFinite))) {
+      throw new Error('Недопустимые углы трамплина.');
+    }
     return { kind: p.kind, length: p.length, angle: p.angle, rotation: p.rotation, controls: p.controls ?? undefined,
       rise: p.rise ?? undefined, radius: p.radius ?? undefined, bank: p.bank ?? undefined,
-      localControls: p.localControls === true || undefined, spline: p.spline, stock: p.stock === true || undefined };
+      localControls: p.localControls === true || undefined, spline: p.spline, stock: p.stock === true || undefined, jumpAngles: p.jumpAngles };
 
   });
   const lanes = value.lanes ?? 1;

@@ -1,6 +1,6 @@
 
 import { CubicBezierCurve3, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
-import { JUMP_LANDING, JUMP_LIP } from './jump';
+import { JUMP_LANDING, JUMP_LIP, type JumpAngles } from './jump';
 import type { WorldSettings, Decoration } from './world-layout';
 import { elevationModules, isTurnModule, moduleShape, turnModules } from './track-shapes';
 
@@ -33,6 +33,7 @@ export interface Piece {
   localControls?: boolean;
   rise?: number;
   bank?: number;
+  jumpAngles?: JumpAngles;
   radius?: number;
 }
 export interface Layout { name: string; pieces: Piece[]; lanes?: number; board?: [number, number]; world?: WorldSettings; decorations?: Decoration[] }

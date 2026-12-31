@@ -1,4 +1,5 @@
 import { isElevationModule } from './track-shapes';
+import { randomWorld, type WorldSettings } from './world-layout';
 import { catalogRoute, routeTurns } from './catalog-route';
 import { diagonalRoute } from './diagonal-route';
 import { firstUnsafeBoost, safeBoost } from './boost-safety';
@@ -324,7 +325,7 @@ function placeBoosts(layout: Layout, network: Network, magnet: number) {
 class RouteExhausted extends Error {}
 
 function* planExact(count: number, level: number, lanes: number, magnet: number, seed: number,
-  selection: readonly Kind[], legacyShuffle: boolean, attempts: number): Generator<number, Generated> {
+  selection: readonly Kind[], legacyShuffle: boolean, attempts: number, world?: WorldSettings): Generator<number, Generated> {
   const required = new Set(selection);
   if (required.has('shuffle') && lanes === 1) throw new Error('Для детали «Перемешивание» нужны две дорожки или больше.');
   if (required.size > count) throw new Error('Увеличьте число элементов, чтобы поместились все выбранные детали.');
@@ -341,6 +342,9 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
   const choices = safe.filter(kind => (grades[kind] ?? 1) <= level && kind !== 'wovenLoop' && kind !== 'swapJump');
   const quantum = safe.map(k => straightUnits[k]!).reduce(gcd);
   let reason = '';
+  const worldRandom = world && randomWorld(world.seed + ':relief-route');
+  const highland = world && world.terrain >= 24 && (['alpine', 'snow', 'canyon', 'forest'].includes(world.theme)
+    || world.theme === 'random' && worldRandom!() < .60);
   for (let attempt = 0; attempt < attempts; attempt++) {
     yield attempt + 1;
     const random = makeRandom(seed + attempt * 4099);
@@ -359,7 +363,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
         : 'С выбранными деталями не найден безопасный маршрут для всех дорожек.');
       continue;
     }
-    if (!legacyShuffle && !required.size && (level >= 5 || count < 60) && attempt < 4) {
+    if (!legacyShuffle && !required.size && (level >= 5 || count < 60 || highland) && attempt < 4) {
       const randomRoute = seed + attempt * 4099;
       const routes = [diagonalRoute(count, level, lanes, makeRandom(randomRoute))];
       if (level >= 5 && count >= 42 && count <= 200) {
@@ -367,7 +371,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
         routes.unshift(technical);
       }
       if (level >= 7 && count >= 42 && count <= 200) routes.unshift(diagonalRoute(count, level, lanes, makeRandom(randomRoute), true));
-      if (level >= 6 && count >= 70 && count <= 1100 && seed % 3 !== 0) {
+      if ((highland || level >= 6 && seed % 3 !== 0) && count >= 70 && count <= 1100) {
         routes.unshift(diagonalRoute(count, level, lanes, makeRandom(randomRoute), false, count <= 200, true));
       }
       for (const diagonal of routes) {
@@ -447,7 +451,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
 }
 
 export function* planTracks(count: number, level: number, lanes: number, magnet: number, seed = Date.now(),
-  selection: readonly Kind[] = [], legacyShuffle = false): Generator<number, Generated> {
+  selection: readonly Kind[] = [], legacyShuffle = false, world?: WorldSettings): Generator<number, Generated> {
   if (!Number.isInteger(count) || count < MIN_PIECES || count > MAX_PIECES || !Number.isInteger(level) || level < 1 || level > 10
     || !Number.isInteger(lanes) || lanes < 1 || lanes > 4) throw new RangeError('Параметры генерации вне диапазона.');
   const min = legacyShuffle ? count : Math.max(count, new Set(selection).size);
@@ -455,7 +459,7 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
   let attempt = 0;
   let failure = '';
   for (let size = min; size <= ceiling; size++) {
-    const candidates = planExact(size, level, lanes, magnet, seed, selection, legacyShuffle, size === count || legacyShuffle ? 30 : 6);
+    const candidates = planExact(size, level, lanes, magnet, seed, selection, legacyShuffle, size === count || legacyShuffle ? 30 : 6, world);
     try {
       let candidate = candidates.next();
       while (!candidate.done) {

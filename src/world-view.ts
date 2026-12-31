@@ -8,13 +8,13 @@ import type { Layout } from './track';
 import { clearance, randomWorld, worldObjects, type DecorKind, type Theme } from './world-layout';
 
 const ground: Record<Theme, number> = {
-  empty: 0xdfd7ce, circuit: 0x666970, city: 0x29354a, alpine: 0x667759, canyon: 0xb68b60,
+  empty: 0xdfd7ce, circuit: 0x6e7853, city: 0x29354a, alpine: 0x667759, canyon: 0xb68b60,
   snow: 0xd8e4ed, industrial: 0x77766c, forest: 0x4f6345, random: 0xdfd7ce,
 };
 const shapes = {
   block: new BoxGeometry(), cone: new ConeGeometry(.5, 1, 7), stone: new IcosahedronGeometry(.6, 0),
-  pillar: new CylinderGeometry(.5, .5, 1, 10),
-  lettering: new PlaneGeometry(1, 1), cloud: new IcosahedronGeometry(.6, 2),
+  pillar: new CylinderGeometry(.5, .5, 1, 10), boulder: new IcosahedronGeometry(.6, 1),
+  lettering: new PlaneGeometry(1, 1),
   shadow: new CircleGeometry(.5, 12).rotateX(-Math.PI / 2),
 };
 type Primitive = [keyof typeof shapes, number, number, number, number, number, number, number];
@@ -30,8 +30,8 @@ function model(kind: DecorKind, theme: Theme): Primitive[] {
     case 'grass': return [['cone', foliage, 0, .38, 0, .32, .8, .32], ['cone', foliage, .26, .24, 0, .24, .48, .24]];
     case 'flower': return [['pillar', foliage, 0, .26, 0, .08, .55, .08], ['stone', 0xefb35c, 0, .55, 0, .34, .18, .34]];
     case 'rock': return [['stone', 0x80827d, 0, .73, 0, 2, 1.6, 2.1]];
-    case 'ridge': return [['stone', theme === 'canyon' ? 0xbf7951 : 0x82858b, 0, 3, 0, 13, 14, 14],
-      ['stone', theme === 'snow' ? 0xd6e5ed : 0x929184, -.7, 8, .6, 9.2, 9, 9.2]];
+    case 'ridge': return [['boulder', theme === 'canyon' ? 0xbf7951 : 0x82858b, 0, 3, 0, 13, 14, 14],
+      ['boulder', theme === 'snow' ? 0xd6e5ed : 0x929184, -.7, 8, .6, 9.2, 9, 9.2]];
     case 'pond': return [['pillar', 0x477f97, 0, .03, 0, 24, .11, 19]];
     case 'building': return [['block', 0x394857, 0, 10, 0, 7, 20, 7],
       ...[4, 8, 12, 16, 20].map(y => ['block', theme === 'city' ? 0x65b6c8 : 0x7d919e, 0, y, 0, 7.1, .34, 7.1] as Primitive)];
@@ -99,20 +99,19 @@ export function worldView() {
   };
   const matrix = new Object3D(), tint = new Color();
   const groups = new Map<string, { group: Group; x: number; z: number }>();
+  const pendingBatches: (() => void)[] = [];
   let flakes: Points | undefined;
   let terrain: ReturnType<typeof terrainView> | undefined;
-  let clouds: InstancedMesh | undefined;
-  const cloudMaterial = new MeshBasicMaterial({ color: 0xd8d9d4, transparent: true, opacity: .43, depthWrite: false });
   const lights: SpotLight[] = [];
   let time = 0;
   function reset() {
+    pendingBatches.length = 0;
     for (const { group } of groups.values()) {
       group.children.forEach(mesh => (mesh as InstancedMesh).dispose());
       group.removeFromParent();
     }
     groups.clear();
     terrain?.dispose(); terrain = undefined;
-    if (clouds) { clouds.removeFromParent(); clouds.dispose(); clouds = undefined; }
     for (const light of lights) { light.target.removeFromParent(); light.removeFromParent(); light.dispose(); }
     lights.length = 0;
     if (flakes) { flakes.geometry.dispose(); (flakes.material as PointsMaterial).dispose(); flakes.removeFromParent(); flakes = undefined; }
@@ -128,25 +127,19 @@ export function worldView() {
       terrain = terrainView(network, world, generated.theme, layout.board, floor, ground[generated.theme]);
       root.add(terrain.surface);
     }
-    if (world && generated.theme !== 'empty' && world.quality === 'high') {
-      const weather = randomWorld(world.seed + ':clouds');
-      clouds = new InstancedMesh(shapes.cloud, cloudMaterial, 30);
-      const board = layout.board ?? [0, 0];
-      for (let cloud = 0; cloud < 6; cloud++) {
-        const x = board[0] + (weather() - .5) * 780, z = board[1] + (weather() - .5) * 780;
-        const altitude = floor + 95 + weather() * 65;
-        for (let puff = 0; puff < 5; puff++) {
-          matrix.position.set(x + (puff - 2) * 13, altitude + weather() * 6, z + (weather() - .5) * 20);
-          matrix.rotation.set(0, weather() * 2, 0);
-          matrix.scale.set(35 + weather() * 20, 7 + weather() * 3, 26 + weather() * 12);
-          matrix.updateMatrix(); clouds.setMatrixAt(cloud * 5 + puff, matrix.matrix);
-        }
-      }
-      clouds.computeBoundingSphere();
-      root.add(clouds);
-    }
     const batches = new Map<string, { group: Group; shape: keyof typeof shapes; moving: boolean; detail: boolean; items: [number, number, number, number, number, number, number, number][] }>();
     for (const object of objects) {
+      if (object.kind === 'pond' && terrain?.hasWater && !manual.includes(object)) continue;
+      const elevation = terrain?.heightAt(object.x, object.z) ?? 0;
+      let baseHeight = elevation;
+      if (terrain && (object.kind === 'pond' || object.kind === 'falls' || object.kind === 'ridge')) {
+        const spread = (object.kind === 'pond' ? 12 : object.kind === 'ridge' ? 4 : 6) * object.scale;
+        const levels = Array.from({ length: 8 }, (_, i) => terrain!.heightAt(object.x + Math.cos(i * Math.PI / 4) * spread,
+          object.z + Math.sin(i * Math.PI / 4) * spread));
+        const low = Math.min(elevation, ...levels);
+        if ((object.kind === 'pond' || object.kind === 'falls') && Math.max(elevation, ...levels) - low > .5) continue;
+        baseHeight = object.kind === 'ridge' ? (elevation + low) / 2 - .55 * object.scale : low;
+      }
       const col = Math.floor(object.x / 96), row = Math.floor(object.z / 96);
       const key = col + ':' + row;
       let chunk = groups.get(key);
@@ -156,7 +149,7 @@ export function worldView() {
         root.add(chunk.group);
       }
       const c = Math.sin(object.angle), s = Math.cos(object.angle);
-      const groundY = floor + (terrain?.heightAt(object.x, object.z) ?? 0);
+      const groundY = floor + baseHeight;
       if (world?.quality === 'high' && ['tree', 'pine', 'building', 'garage', 'factory', 'stand', 'containers', 'tower'].includes(object.kind)) {
         const batchKey = key + ':shadow';
         let batch = batches.get(batchKey);
@@ -181,7 +174,12 @@ export function worldView() {
           object.z + (-x * c + z * s) * object.scale, width * object.scale, height * object.scale, depth * object.scale, object.angle, color]);
       }
     }
-    for (const { shape, group, items, moving, detail } of batches.values()) {
+    const origin = network.base.points[0]?.position ?? new Vector3();
+    const nearStart = [...batches.values()].sort((a, b) => {
+      const p = a.items[0], q = b.items[0];
+      return (p[0] - origin.x) ** 2 + (p[2] - origin.z) ** 2 - (q[0] - origin.x) ** 2 - (q[2] - origin.z) ** 2;
+    });
+    for (const { shape, group, items, moving, detail } of nearStart) pendingBatches.push(() => {
       const mesh = new InstancedMesh(shapes[shape], shape === 'lettering' ? advertisement : shape === 'shadow' ? shadowMaterial : moving ? foliage : material, items.length);
       for (const [index, [x, y, z, w, h, d, angle, color]] of items.entries()) {
         matrix.position.set(x, y, z);
@@ -193,8 +191,10 @@ export function worldView() {
       }
       mesh.computeBoundingSphere();
       mesh.userData.detail = detail;
+      mesh.castShadow = world?.quality === 'high' && !detail && shape !== 'shadow' && shape !== 'lettering';
+      mesh.receiveShadow = shape !== 'shadow';
       group.add(mesh);
-    }
+    });
     if (world && (world.weather === 'rain' || world.weather === 'snow')) {
       const random = randomWorld(world.seed + world.weather);
       const positions = Array.from({ length: (world.quality === 'low' ? 260 : 700) * 3 }, (_, i) =>
@@ -209,9 +209,10 @@ export function worldView() {
   }
 
   return { root, replace, frame(camera: Vector3, dt: number, layout: Layout, overview: boolean, effects: boolean) {
+    const deadline = performance.now() + 2.25;
+    for (let i = 0; i < 18 && pendingBatches.length && performance.now() < deadline; i++) pendingBatches.shift()!();
     if (effects) { time += dt; wind.value = time * 1.15; }
     terrain?.setTime(time);
-    if (clouds) { clouds.visible = effects && !overview; clouds.position.x = Math.sin(time / 74) * 145; }
     const night = layout.world?.time === 'night' ? 1 : layout.world?.time === 'cycle' ? Math.max(0, -.5 - Math.cos(time / 24)) * 2 : 0;
     for (const light of lights) light.intensity = effects ? 155 * night : 0;
     for (const { group, x, z } of groups.values()) {

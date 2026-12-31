@@ -766,7 +766,8 @@ function start() {
       const seed = seedInput.value.trim();
       rememberSetting('trackSeed', seed);
       const effectiveSeed = seed || String(Date.now());
-      const candidates = planTracks(size, level, laneCount, +magnet.value, trackSeed(effectiveSeed), selectedKinds);
+      const scenery = worldSettings(effectiveSeed);
+      const candidates = planTracks(size, level, laneCount, +magnet.value, trackSeed(effectiveSeed), selectedKinds, false, scenery);
       let result = candidates.next();
       while (!result.done) {
         status('Построение трассы · попытка ' + result.value);
@@ -776,7 +777,7 @@ function start() {
       const { layout: generated, network } = result.value;
       selected = -1;
       undo.length = redo.length = 0;
-      change({ ...generated, world: worldSettings(effectiveSeed) }, true, true, network);
+      change({ ...generated, world: scenery }, true, true, network);
       status(generated.pieces.length + ' элементов · сложность ' + level + ' · ' + network.count + ' дор. · замкнута'
         + ' · задано ' + size + ' · для замыкания +' + (generated.pieces.length - size)
         + (storageError ? ' · ' + storageError : ''));

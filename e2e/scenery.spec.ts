@@ -1,0 +1,31 @@
+import { resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { expect, test } from '@playwright/test';
+
+test('renders alpine terrain with the elevated course in both driving cameras', async ({ page }, info) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(pathToFileURL(resolve('CarDrive.html')).href);
+  await page.getByRole('button', { name: 'Генерация трассы', exact: true }).click();
+  const form = page.locator('#generate');
+  await form.getByText('Окружение', { exact: true }).click();
+  await page.locator('#world-theme').selectOption('alpine');
+  await page.locator('#world-quality').selectOption('high');
+  await page.locator('#world-seed').fill('Альпийская долина');
+  await page.locator('#piece-count').fill('100');
+  await page.locator('#generator-parts').getByLabel('Прямая на верхнем уровне').check();
+  await page.locator('#run-generation').click();
+  await expect(page.locator('#generate-info')).toContainText('замкнута');
+  await page.screenshot({ path: info.outputPath('alpine-overview.png') });
+  await form.getByRole('button', { name: 'Играть', exact: true }).click();
+  await page.keyboard.down('w');
+  await expect(page.locator('#speed')).not.toHaveText('0');
+  await page.screenshot({ path: info.outputPath('alpine-chase.png') });
+  await page.keyboard.press('c');
+  await expect(page.locator('#camera')).toHaveText('Первое лицо');
+  await page.screenshot({ path: info.outputPath('alpine-first.png') });
+  await page.keyboard.up('w');
+  expect(errors).toEqual([]);
+});

@@ -39,3 +39,27 @@ it('keeps terrain level near every rail and rebuilds the same hills and river fr
   }
   expect(terrainField(network, { ...world, terrain: 0 }, world.theme, layout.board!).height.every(h => h === 0)).toBe(true);
 });
+
+it('grades alpine terrain beneath an elevated circuit without covering the lowest rail', async () => {
+  const { planTracks } = await import('../src/generator');
+  const { terrainField } = await import('../src/terrain-field');
+  const { tableSurface } = await import('../src/supports');
+  const world = { ...defaults, theme: 'alpine' as const, seed: 'Трасса в долине', terrain: 87 };
+  const planning = planTracks(100, 7, 4, 75, 16418, [], false, world);
+  let result = planning.next();
+  while (!result.done) result = planning.next();
+  const { network, layout } = result.value;
+  expect(layout.pieces.some(piece => piece.kind === 'raisedSpan')).toBe(true);
+  const floor = tableSurface(network, layout.pieces.map(piece => piece.kind));
+  const terrain = terrainField(network, world, world.theme, layout.board!, floor);
+  expect(Math.max(...terrain.height)).toBeGreaterThan(24);
+  let risesAlongTrack = false;
+  for (const course of network.courses) for (const point of course.points) {
+    if (point.gap) continue;
+    const { x, z, y } = point.position;
+    const ground = floor + terrain.heightAt(x, z);
+    expect(ground + .22 + Math.abs(point.right.y) * .86).toBeLessThan(y);
+    if (ground > floor + 1.8 && y > 3) risesAlongTrack = true;
+  }
+  expect(risesAlongTrack).toBe(true);
+});

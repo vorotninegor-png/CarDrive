@@ -90,7 +90,8 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
       if (mergeZone) lateral *= 1 - merge;
       if (!legacyShuffle && kind === 'swapJump') {
         const exit = switchLane(point.piece, lane);
-        const shape = jumpProfile(point.t, layout.pieces[point.piece].length, lane, lateral, laneOffset(exit, count));
+        const shape = jumpProfile(point.t, layout.pieces[point.piece].length, lane, lateral, laneOffset(exit, count),
+          layout.pieces[point.piece].jumpAngles);
         lateral = shape.lateral;
         position.addScaledVector(point.up, shape.height);
         if (point.t >= JUMP_LANDING) nextLane = exit;

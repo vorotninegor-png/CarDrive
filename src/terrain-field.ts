@@ -10,22 +10,27 @@ const fade = (value: number) => {
   return t * t * (3 - 2 * t);
 };
 const relief: Partial<Record<Theme, number>> = {
-  circuit: 2, city: 3, industrial: 3, alpine: 36, canyon: 31, snow: 26, forest: 16,
+  circuit: 8, city: 5, industrial: 5, alpine: 58, canyon: 46, snow: 42, forest: 25,
 };
 
-export function terrainField(network: Network, world: WorldSettings, theme: Theme, board: [number, number]) {
+export function terrainField(network: Network, world: WorldSettings, theme: Theme, board: [number, number], floor = -.69) {
   const [left, near] = board.map(axis => axis - BOARD_SIZE / 2);
   const distances = new Float32Array(stride ** 2).fill(120);
+  const ceiling = new Float32Array(stride ** 2).fill(160);
   for (const route of network.courses) {
     let last = -Infinity;
-    for (const { position: p, s } of route.points) {
-      if (s - last < 3) continue;
+    for (const { position: p, s, right, gap } of route.points) {
+      if (gap || s - last < 3) continue;
       last = s;
       const col = Math.round((p.x - left) / step), row = Math.round((p.z - near) / step);
       for (let j = Math.max(0, row - 5); j <= Math.min(divisions, row + 5); j++) {
         for (let i = Math.max(0, col - 5); i <= Math.min(divisions, col + 5); i++) {
           const index = j * stride + i;
-          distances[index] = Math.min(distances[index], Math.hypot(left + i * step - p.x, near + j * step - p.z));
+          const distance = Math.hypot(left + i * step - p.x, near + j * step - p.z);
+          distances[index] = Math.min(distances[index], distance);
+          const clearance = Math.max(0, p.y - Math.abs(right.y) * .9 - .82 - floor);
+          const grading = Math.max(0, distance - 16);
+          ceiling[index] = Math.min(ceiling[index], clearance + grading * grading * .035);
         }
       }
     }
@@ -36,10 +41,11 @@ export function terrainField(network: Network, world: WorldSettings, theme: Them
   const height = new Float32Array(distances.length);
   for (let row = 0; row <= divisions; row++) for (let col = 0; col <= divisions; col++) {
     const index = row * stride + col;
-    const broad = .5 + .5 * Math.sin(col / 9 + phase[0]) * Math.cos(row / 11 + phase[1]);
-    const detail = .5 + .5 * Math.sin(col / 4 + row / 5 + phase[2]);
-    const shoulder = fade((distances[index] - 18) / 28);
-    height[index] = amplitude * shoulder * broad ** 1.55 * (.61 + .39 * detail);
+    const ridge = .5 + .5 * Math.sin(col / 13 + phase[0]) * Math.cos(row / 15 + phase[1]);
+    const basin = .5 + .5 * Math.sin(col / 6 + row / 9 + phase[2]);
+    const erosion = .5 + .5 * Math.cos((col + row) / 2.2 + phase[0]) * Math.sin(row / 3.8 + phase[2]);
+    const natural = amplitude * (.14 + ridge ** 2 * .86) * (.27 + basin * .59 + erosion * .14);
+    height[index] = Math.min(ceiling[index], natural);
   }
   const probe = (data: Float32Array, x: number, z: number) => {
     const col = Math.max(0, Math.min(divisions - .0001, (x - left) / step));
@@ -58,7 +64,7 @@ export function terrainField(network: Network, world: WorldSettings, theme: Them
       for (let i = 3; i <= 76; i++) {
         const z = near + i * step;
         const x = board[0] + side * (BOARD_SIZE * .40 + 22 * Math.sin(i / 10 + phase[0]));
-        if (probe(distances, x, z) > 27) current.push({ x, z });
+        if (probe(distances, x, z) > 27 || probe(ceiling, x, z) > 4.5) current.push({ x, z });
         else {
           if (current.length > river.length) river.splice(0, river.length, ...current);
           current.length = 0;
