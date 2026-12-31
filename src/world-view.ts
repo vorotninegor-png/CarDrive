@@ -1,7 +1,8 @@
 import {
-  BoxGeometry, BufferGeometry, Color, ConeGeometry, CylinderGeometry, Float32BufferAttribute, Group,
-  IcosahedronGeometry, InstancedMesh, MeshStandardMaterial, Object3D, Points, PointsMaterial, type Vector3,
+  BoxGeometry, BufferGeometry, CanvasTexture, CircleGeometry, Color, ConeGeometry, CylinderGeometry, Float32BufferAttribute, Group,
+  IcosahedronGeometry, InstancedMesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, Points, PointsMaterial, SpotLight, SRGBColorSpace, Vector3,
 } from 'three';
+import { terrainView } from './terrain-view';
 import type { Network } from './network';
 import type { Layout } from './track';
 import { clearance, randomWorld, worldObjects, type DecorKind, type Theme } from './world-layout';
@@ -13,6 +14,8 @@ const ground: Record<Theme, number> = {
 const shapes = {
   block: new BoxGeometry(), cone: new ConeGeometry(.5, 1, 7), stone: new IcosahedronGeometry(.6, 0),
   pillar: new CylinderGeometry(.5, .5, 1, 10),
+  lettering: new PlaneGeometry(1, 1),
+  shadow: new CircleGeometry(.5, 12).rotateX(-Math.PI / 2),
 };
 type Primitive = [keyof typeof shapes, number, number, number, number, number, number, number];
 const dark = 0x31343a;
@@ -39,11 +42,32 @@ function model(kind: DecorKind, theme: Theme): Primitive[] {
       ...[0, 1, 2].flatMap(row => Array.from({ length: 10 }, (_, n) =>
         ['pillar', [0xf08664, 0xf0cd73, 0x86b9c9][(row + n) % 3], (n - 4.5) * 1.4, 1.15 + row * .38, -row * .78, .35, .63, .35] as Primitive)),
       ['block', dark, 0, 3.5, -1.2, 16, .22, 3.5]];
+    case 'garage': return [
+      ['block', 0x7d8184, 0, 2.4, 0, 16, 4.8, 8], ['block', 0xe7d5a5, 0, 4.5, 4.1, 16, .55, .4],
+      ...[-5, 0, 5].map(x => ['block', 0x353943, x, 1.65, 4.05, 3.8, 3.3, .15] as Primitive)];
+    case 'tower': return [['block', 0xb7b5a5, 0, 4, 0, 4.8, 8, 4.8],
+      ['block', 0x3e6172, 0, 8.5, 0, 5.7, 1.7, 5.7], ['block', dark, 0, 9.5, 0, 6, .35, 6]];
+    case 'marshal': return [['pillar', 0xe79a39, 0, .8, 0, .54, 1.5, .47],
+      ['stone', 0xf2bc9e, 0, 1.7, 0, .44, .44, .44], ['block', 0xecc852, .46, 1.3, .08, .58, .34, .05]];
+    case 'flag': return [['pillar', dark, 0, 2, 0, .12, 4, .12],
+      ['block', 0xe96b51, .85, 3.62, 0, 1.68, .69, .07], ['block', 0xf6e8cc, .85, 3.49, .037, 1.5, .19, .02]];
+    case 'sign': return [['pillar', dark, 0, 1, 0, .14, 2, .14],
+      ['block', 0x518ea1, 0, 2, 0, 1.75, .73, .13], ['block', 0xe9f1ed, 0, 2, .077, 1.1, .14, .04]];
+    case 'cones': return [-1.4, 0, 1.4].flatMap(x => [
+      ['block', dark, x, .05, 0, .69, .10, .69], ['cone', 0xf17840, x, .48, 0, .53, .88, .53],
+      ['pillar', 0xffe6bc, x, .52, 0, .28, .12, .28]] as Primitive[]);
+    case 'containers': return [['block', 0xa8543d, 0, 1.3, 0, 10.8, 2.6, 3.7],
+      ['block', 0x426876, .2, 3.9, 0, 10.5, 2.6, 3.6],
+      ...[-4, -2, 0, 2, 4].map(x => ['block', 0x85a4aa, x, 3.9, 1.82, .15, 2.4, .10] as Primitive)];
+    case 'falls': return [['stone', 0x777e84, 0, 3.5, -2, 10, 11, 9],
+      ['block', 0x67a8ba, 0, 3.2, 1.05, 2.65, 6.4, .24],
+      ['block', 0xabcfd7, -.42, 3.2, 1.24, .38, 6.4, .08],
+      ['pillar', 0x508ba3, 0, .07, 2, 6, .14, 5]];
     case 'fence': return [['block', 0x888a84, 0, .7, 0, 5, .24, .16],
       ['block', dark, -2.35, .5, 0, .15, 1, .15], ['block', dark, 2.35, .5, 0, .15, 1, .15]];
     case 'lamp': return [['pillar', dark, 0, 2.5, 0, .23, 5, .23], ['block', 0xffe6ad, .55, 5.03, 0, 1.25, .26, .55]];
     case 'banner': return [['block', dark, 0, 1.2, 0, .22, 2.4, .22], ['block', 0xc06343, 0, 2.3, 0, 5, 1.18, .16],
-      ['block', 0xf3d8b5, 0, 2.1, 0, 4.65, .20, .17]];
+      ['lettering', 0xffffff, 0, 2.3, .083, 4.7, 1.05, 1]];
     case 'tyres': return [['pillar', dark, 0, .33, 0, 1.35, .66, 1.35], ['pillar', 0x963c37, 0, .76, 0, 1.25, .22, 1.25]];
   }
 }
@@ -51,6 +75,17 @@ function model(kind: DecorKind, theme: Theme): Primitive[] {
 export function worldView() {
   const root = new Group();
   const material = new MeshStandardMaterial({ roughness: .8 });
+  const logo = document.createElement('canvas');
+  logo.width = 256; logo.height = 64;
+  const lettering = logo.getContext('2d')!;
+  lettering.fillStyle = '#263647'; lettering.fillRect(0, 0, 256, 64);
+  lettering.fillStyle = '#e9bc6d'; lettering.fillRect(0, 0, 11, 64);
+  lettering.fillStyle = '#f9edd4'; lettering.font = 'bold 35px sans-serif';
+  lettering.textAlign = 'center'; lettering.fillText('PINION GP', 132, 44);
+  const graphic = new CanvasTexture(logo);
+  graphic.colorSpace = SRGBColorSpace;
+  const advertisement = new MeshBasicMaterial({ map: graphic });
+  const shadowMaterial = new MeshBasicMaterial({ color: 0x25231e, transparent: true, opacity: .20, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
   const foliage = material.clone();
   const wind = { value: 0 };
   foliage.onBeforeCompile = shader => {
@@ -61,6 +96,10 @@ export function worldView() {
   const matrix = new Object3D(), tint = new Color();
   const groups = new Map<string, { group: Group; x: number; z: number }>();
   let flakes: Points | undefined;
+  let terrain: ReturnType<typeof terrainView> | undefined;
+  let clouds: InstancedMesh | undefined;
+  const cloudMaterial = new MeshBasicMaterial({ color: 0xd8d9d4, transparent: true, opacity: .43, depthWrite: false });
+  const lights: SpotLight[] = [];
   let time = 0;
   function reset() {
     for (const { group } of groups.values()) {
@@ -68,6 +107,10 @@ export function worldView() {
       group.removeFromParent();
     }
     groups.clear();
+    terrain?.dispose(); terrain = undefined;
+    if (clouds) { clouds.removeFromParent(); clouds.dispose(); clouds = undefined; }
+    for (const light of lights) { light.target.removeFromParent(); light.removeFromParent(); light.dispose(); }
+    lights.length = 0;
     if (flakes) { flakes.geometry.dispose(); (flakes.material as PointsMaterial).dispose(); flakes.removeFromParent(); flakes = undefined; }
     time = 0;
   }
@@ -77,6 +120,27 @@ export function worldView() {
     const generated = world ? worldObjects(network, world, layout.board) : { theme: 'empty' as const, objects: [] };
     const manual = layout.decorations?.length ? layout.decorations.filter(clearance(network)) : [];
     const objects = [...generated.objects, ...manual];
+    if (world && layout.board && generated.theme !== 'empty' && world.terrain > 0) {
+      terrain = terrainView(network, world, generated.theme, layout.board, floor, ground[generated.theme]);
+      root.add(terrain.surface);
+    }
+    if (world && generated.theme !== 'empty' && world.quality === 'high') {
+      const weather = randomWorld(world.seed + ':clouds');
+      clouds = new InstancedMesh(shapes.stone, cloudMaterial, 18);
+      const board = layout.board ?? [0, 0];
+      for (let cloud = 0; cloud < 6; cloud++) {
+        const x = board[0] + (weather() - .5) * 780, z = board[1] + (weather() - .5) * 780;
+        const altitude = floor + 95 + weather() * 65;
+        for (let puff = 0; puff < 3; puff++) {
+          matrix.position.set(x + (puff - 1) * 19, altitude + weather() * 3, z);
+          matrix.rotation.set(0, weather() * 2, 0);
+          matrix.scale.set(35 + weather() * 20, 7 + weather() * 3, 26 + weather() * 12);
+          matrix.updateMatrix(); clouds.setMatrixAt(cloud * 3 + puff, matrix.matrix);
+        }
+      }
+      clouds.computeBoundingSphere();
+      root.add(clouds);
+    }
     const batches = new Map<string, { group: Group; shape: keyof typeof shapes; moving: boolean; detail: boolean; items: [number, number, number, number, number, number, number, number][] }>();
     for (const object of objects) {
       const col = Math.floor(object.x / 96), row = Math.floor(object.z / 96);
@@ -88,18 +152,33 @@ export function worldView() {
         root.add(chunk.group);
       }
       const c = Math.sin(object.angle), s = Math.cos(object.angle);
+      const groundY = floor + (terrain?.heightAt(object.x, object.z) ?? 0);
+      if (world?.quality === 'high' && ['tree', 'pine', 'building', 'garage', 'factory', 'stand', 'containers', 'tower'].includes(object.kind)) {
+        const batchKey = key + ':shadow';
+        let batch = batches.get(batchKey);
+        if (!batch) { batch = { group: chunk.group, shape: 'shadow', moving: false, detail: false, items: [] }; batches.set(batchKey, batch); }
+        const broad = ['building', 'garage', 'factory', 'stand', 'containers'].includes(object.kind) ? 9 : 4;
+        batch.items.push([object.x + .6, groundY + .025, object.z - .5, broad * object.scale, 1, broad * .74 * object.scale, object.angle, 0xffffff]);
+      }
+      if (object.kind === 'lamp' && lights.length < 3 && world?.quality === 'high') {
+        const light = new SpotLight(0xffe5b7, 0, 32, Math.PI / 3.3, .56);
+        light.position.set(object.x, groundY + 5.2 * object.scale, object.z);
+        light.target.position.set(object.x + c * 5, groundY, object.z + s * 5);
+        root.add(light, light.target); lights.push(light);
+      }
       for (const [shape, color, x, y, z, width, height, depth] of model(object.kind, generated.theme)) {
-        const moving = ['tree', 'pine', 'bush', 'grass', 'flower'].includes(object.kind) && shape !== 'pillar';
+        const moving = ['tree', 'pine', 'bush', 'grass', 'flower', 'flag', 'marshal', 'falls'].includes(object.kind) && shape !== 'pillar'
+          || object.kind === 'stand' && shape === 'pillar';
         const detail = ['grass', 'flower', 'tyres', 'bush'].includes(object.kind);
         const batchKey = key + ':' + shape + ':' + moving + ':' + detail;
         let batch = batches.get(batchKey);
         if (!batch) { batch = { group: chunk.group, shape, moving, detail, items: [] }; batches.set(batchKey, batch); }
-        batch.items.push([object.x + (x * s + z * c) * object.scale, floor + y * object.scale,
+        batch.items.push([object.x + (x * s + z * c) * object.scale, groundY + y * object.scale,
           object.z + (-x * c + z * s) * object.scale, width * object.scale, height * object.scale, depth * object.scale, object.angle, color]);
       }
     }
     for (const { shape, group, items, moving, detail } of batches.values()) {
-      const mesh = new InstancedMesh(shapes[shape], moving ? foliage : material, items.length);
+      const mesh = new InstancedMesh(shapes[shape], shape === 'lettering' ? advertisement : shape === 'shadow' ? shadowMaterial : moving ? foliage : material, items.length);
       for (const [index, [x, y, z, w, h, d, angle, color]] of items.entries()) {
         matrix.position.set(x, y, z);
         matrix.rotation.set(0, angle, 0);
@@ -127,6 +206,10 @@ export function worldView() {
 
   return { root, replace, frame(camera: Vector3, dt: number, layout: Layout, overview: boolean, effects: boolean) {
     if (effects) { time += dt; wind.value = time * 1.15; }
+    terrain?.setTime(time);
+    if (clouds) { clouds.visible = effects; clouds.position.x = Math.sin(time / 74) * 145; }
+    const night = layout.world?.time === 'night' ? 1 : layout.world?.time === 'cycle' ? Math.max(0, -.5 - Math.cos(time / 24)) * 2 : 0;
+    for (const light of lights) light.intensity = effects ? 155 * night : 0;
     for (const { group, x, z } of groups.values()) {
       const distance = (x - camera.x) ** 2 + (z - camera.z) ** 2;
       group.visible = overview || distance < (layout.world?.quality === 'low' ? 190 : 320) ** 2;

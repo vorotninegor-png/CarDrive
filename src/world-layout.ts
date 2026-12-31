@@ -18,11 +18,14 @@ export const defaults: WorldSettings = { theme: 'empty', seed: '', density: 55, 
 export const decorNames = {
   tree: 'Лиственное дерево', pine: 'Хвойное дерево', bush: 'Куст', grass: 'Трава', flower: 'Цветы',
   rock: 'Камень', ridge: 'Скала', pond: 'Водоём', building: 'Здание', factory: 'Цех',
+  garage: 'Пит-гараж', tower: 'Судейская башня', marshal: 'Маршал', flag: 'Флаг', sign: 'Указатель',
+  cones: 'Конусы', containers: 'Контейнеры', falls: 'Водопад',
   stand: 'Трибуна', fence: 'Ограждение', lamp: 'Фонарь', banner: 'Баннер', tyres: 'Защитные шины',
 } as const;
 export type DecorKind = keyof typeof decorNames;
 export type Decoration = { kind: DecorKind; x: number; z: number; angle: number; scale: number };
 const size: Record<DecorKind, number> = { tree: 2.6, pine: 2.5, bush: 1.4, grass: .5, flower: .5, rock: 1.5,
+  garage: 9, tower: 4, marshal: 1, flag: 2, sign: 2, cones: 3, containers: 7, falls: 8,
   ridge: 8, pond: 13, building: 6, factory: 8, stand: 10, fence: 3, lamp: 1.3, banner: 3.2, tyres: 1 };
 const cell = 12;
 const key = (x: number, z: number) => Math.floor(x / cell) + ':' + Math.floor(z / cell);
@@ -58,13 +61,13 @@ export function randomWorld(seed: string) {
 }
 
 const collections: Record<Exclude<Theme, 'empty' | 'random'>, DecorKind[]> = {
-  circuit: ['stand', 'factory', 'fence', 'lamp', 'banner', 'tyres', 'grass'],
+  circuit: ['stand', 'garage', 'tower', 'marshal', 'cones', 'flag', 'sign', 'fence', 'lamp', 'banner', 'tyres', 'grass'],
   city: ['building', 'building', 'lamp', 'banner', 'fence', 'bush'],
-  alpine: ['ridge', 'pine', 'pine', 'rock', 'pond', 'grass'],
+  alpine: ['ridge', 'pine', 'pine', 'rock', 'pond', 'falls', 'grass', 'sign'],
   canyon: ['ridge', 'ridge', 'rock', 'rock', 'grass', 'banner'],
   snow: ['pine', 'pine', 'ridge', 'rock', 'lamp'],
-  industrial: ['factory', 'factory', 'building', 'fence', 'tyres', 'lamp'],
-  forest: ['tree', 'tree', 'pine', 'bush', 'grass', 'flower', 'rock', 'pond'],
+  industrial: ['factory', 'containers', 'containers', 'building', 'fence', 'tyres', 'lamp', 'sign'],
+  forest: ['tree', 'tree', 'pine', 'bush', 'grass', 'flower', 'rock', 'pond', 'falls'],
 };
 const plants = new Set<DecorKind>(['tree', 'pine', 'bush', 'grass', 'flower']);
 export function worldObjects(network: Network, options: WorldSettings, board: [number, number] = [0, 0]) {

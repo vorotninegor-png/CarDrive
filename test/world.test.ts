@@ -23,3 +23,18 @@ it('generates repeatable themed batches clear of the track without mutating trac
   expect(restored.world?.seed).toBe('город');
   expect(restored.decorations?.[0].kind).toBe('rock');
 });
+
+it('keeps terrain level near every rail and rebuilds the same hills and river from the world seed', async () => {
+  const { terrainField } = await import('../src/terrain-field');
+  const { network, layout } = buildTrack(40, 4, 4, 60, 718);
+  const world = { ...defaults, theme: 'alpine' as const, seed: 'Альпы', terrain: 90 };
+  const field = terrainField(network, world, world.theme, layout.board!);
+  expect(field.height).toEqual(terrainField(network, world, world.theme, layout.board!).height);
+  expect(Math.max(...field.height)).toBeGreaterThan(10);
+  expect(field.river.length).toBeGreaterThan(8);
+  expect(field.river.every(p => field.heightAt(p.x, p.z) < .20)).toBe(true);
+  for (const route of network.courses) for (const point of route.points) {
+    expect(field.heightAt(point.position.x, point.position.z)).toBeLessThan(.02);
+  }
+  expect(terrainField(network, { ...world, terrain: 0 }, world.theme, layout.board!).height.every(h => h === 0)).toBe(true);
+});
