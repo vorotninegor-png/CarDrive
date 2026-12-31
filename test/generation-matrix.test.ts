@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { buildTrack } from '../src/generator';
+import { buildTrack, infieldShare } from '../src/generator';
 import { CLOSURE_BUDGET, generatorPalette } from '../src/track';
 import { routeTurns } from '../src/catalog-route';
 import { BOARD_SIZE, fitsBoard } from '../src/board';
@@ -72,3 +72,17 @@ it('uses the expanded 2520 m board for a long circuit', () => {
   expect(Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs))).toBeGreaterThan(840);
   expect(fitsBoard(network, layout.board!)).toBe(true);
 });
+
+
+it('uses the infield on 400-piece circuits, including routes with chosen modules', () => {
+  for (const seed of [16418, 98765, 46219]) {
+    for (const selection of [[], ['flat45', 'mergeTaper', 'bridge']] as const) {
+      const { layout, network } = buildTrack(400, 10, 4, 75, seed, selection);
+      expect(network.closed).toBe(true);
+      expect(network.problems.size).toBe(0);
+      expect(layout.pieces.length).toBeGreaterThanOrEqual(400);
+      expect(selection.every(kind => layout.pieces.some(piece => piece.kind === kind))).toBe(true);
+      expect(infieldShare(network), String(seed) + ' / ' + selection.join(',')).toBeGreaterThanOrEqual(.10);
+    }
+  }
+}, 20000);

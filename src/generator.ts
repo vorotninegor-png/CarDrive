@@ -327,6 +327,25 @@ function placeBoosts(layout: Layout, network: Network, magnet: number) {
 
 class RouteExhausted extends Error {}
 
+export function infieldShare(network: Network) {
+  const points = network.base.points;
+  if (!network.base.length) return 0;
+  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+  for (const { position: { x, z } } of points) {
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x);
+    minZ = Math.min(minZ, z); maxZ = Math.max(maxZ, z);
+  }
+  const centerX = (minX + maxX) / 2, centerZ = (minZ + maxZ) / 2;
+  const halfX = (maxX - minX) * .25, halfZ = (maxZ - minZ) * .25;
+  let inner = 0;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1], b = points[i];
+    if (Math.abs((a.position.x + b.position.x) / 2 - centerX) < halfX
+      && Math.abs((a.position.z + b.position.z) / 2 - centerZ) < halfZ) inner += b.s - a.s;
+  }
+  return inner / network.base.length;
+}
+
 function* planExact(count: number, level: number, lanes: number, magnet: number, seed: number,
   selection: readonly Kind[], legacyShuffle: boolean, attempts: number, world?: WorldSettings): Generator<number, Generated> {
   const required = new Set(selection);
@@ -350,20 +369,26 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     || world.theme === 'random' && worldRandom!() < .60);
   const expandedSide = routeSide(count, legacyShuffle);
   const expandedAttempts = expandedSide > COMPACT_SIDE && attempts === 30 ? 3 : 0;
-  for (let pass = 0; pass < attempts + expandedAttempts; pass++) {
-    const expanded = pass < expandedAttempts;
-    const attempt = expanded ? pass : pass - expandedAttempts;
+  const preferInfield = !legacyShuffle && level >= 3 && count >= 180 && attempts === 30;
+  const infieldAttempts = preferInfield ? 6 : 0;
+  const preferredAttempts = expandedAttempts + infieldAttempts;
+  for (let pass = 0; pass < attempts + preferredAttempts; pass++) {
+    const preferred = pass < preferredAttempts;
+    const expanded = preferred && pass < expandedAttempts;
+    const attempt = preferred ? pass : pass - preferredAttempts;
     const sideLimit = expanded ? expandedSide : COMPACT_SIDE;
+    const checkInfield = preferred && preferInfield;
     yield pass + 1;
     const random = makeRandom(seed + attempt * 4099);
     if (!legacyShuffle && [...required].some(kind => routeTurns.includes(kind) || isElevationModule(kind))) {
-      const pieces = catalogRoute(count, lanes, required, random);
-      if (!pieces) break;
+      const pieces = catalogRoute(count, lanes, required, random, checkInfield ? 1 + attempt % 4 : 0);
+      if (!pieces) { if (checkInfield) continue; break; }
       const layout: Layout = { name: 'Трасса ' + count + ' × ' + level, pieces, lanes };
       let network = compileLayout(layout);
       layout.board = centerBoard(network);
       if (network.closed && fitsBoard(network, layout.board)) network = placeBoosts(layout, network, magnet);
       if (network.closed && fitsBoard(network, layout.board) && firstUnsafeBoost(layout, network, magnet) < 0
+        && (!checkInfield || infieldShare(network) >= .10)
         && [...required].every(kind => pieces.some(piece => piece.kind === kind))
         && network.courses.every(route => isDriveable(route.points, magnet, true))) return { layout, network };
       reason = network.issue || (!fitsBoard(network, layout.board)
@@ -371,7 +396,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
         : 'С выбранными деталями не найден безопасный маршрут для всех дорожек.');
       continue;
     }
-    if (!legacyShuffle && !required.size && (level >= 5 || count < 60 || highland) && attempt < 4) {
+    if (!checkInfield && !legacyShuffle && !required.size && (level >= 5 || count < 60 || highland) && attempt < 4) {
       const randomRoute = seed + attempt * 4099;
       const routes = [diagonalRoute(count, level, lanes, makeRandom(randomRoute))];
       if (level >= 5 && count >= 42 && count <= 200) {
@@ -395,9 +420,9 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     if (required.has('start') || (count >= 12 ? attempt % 7 < 5 : lanes === 1 && attempt % 3 === 0)) entry.push(stockPiece('start'));
     if (legacyShuffle && lanes > 1) entry.push(stockPiece('shuffle'));
     const entrance = entry.reduce((sum, piece) => sum + straightUnits[piece.kind]!, 0);
-    const useRectangle = attempt >= 12 && attempt % 3 !== 2;
+    const useRectangle = !checkInfield && attempt >= 12 && attempt % 3 !== 2;
     const woven = (count >= 70 || required.has('hairpin') && count >= 32) && (level >= 3 || required.has('bridge'))
-      && choices.includes('bridge') && attempt % 7 < 5 && !useRectangle
+      && choices.includes('bridge') && (checkInfield || attempt % 7 < 5) && !useRectangle
       ? wovenFootprint(count, level, random, required.has('hairpin'), sideLimit) : undefined;
     let shape = woven ?? (useRectangle ? rectangle(count - entry.length, entrance, choices, required.has('hairpin') && !required.has('turn') && !required.has('bank'))
       : footprint(count, level, quantum, entrance, attempt, random, sideLimit));
@@ -442,6 +467,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     if (!network.closed) { reason = network.issue; continue; }
     layout.board = centerBoard(network);
     if (!fitsBoard(network, layout.board)) { reason = 'Маршрут вышел за границы площадки.'; continue; }
+    if (checkInfield && infieldShare(network) < .10) continue;
     if (!network.courses.every(rail => isDriveable(rail.points, magnet, true))) {
       reason = 'Для одной из дорожек нет безопасного темпа.'; continue;
     }

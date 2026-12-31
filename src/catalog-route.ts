@@ -3,7 +3,7 @@ import type { Kind, Piece } from './track';
 import { elevationModules, isElevationModule, oppositeGrade, type TurnModule } from './track-shapes';
 
 export const routeTurns: Kind[] = ['flat45', 'flat90', 'flat135', 'flat180', 'bank45', 'bank90', 'bank135', 'bank180', 'verticalHairpin', 'riseTurn', 'fallTurn', 'mergeTaperTurn', 'doubleLoopExit'];
-export function catalogRoute(count: number, lanes: number, required: ReadonlySet<Kind>, random: () => number) {
+export function catalogRoute(count: number, lanes: number, required: ReadonlySet<Kind>, random: () => number, infield = 0) {
   const selected = [...required].filter(kind => routeTurns.includes(kind) || kind === 'hairpin');
   const winding = random() < .5 ? -1 : 1;
   if (!selected.length) selected.push('flat45', 'flat135');
@@ -53,6 +53,20 @@ export function catalogRoute(count: number, lanes: number, required: ReadonlySet
     legs[leg].push(piece);
     if (kind === 'wovenLoop' || kind === 'swapJump') opposite[leg].push(piece);
     else opposite[leg].unshift(oppositeGrade(piece));
+  }
+  if (infield) {
+    const leg = Math.floor(random() * legs.length);
+    const outside = infield > 2 ? 2 : 1;
+    const reach = Array.from({ length: outside }, () => stockPiece('long'));
+    const entry = stockPiece('turn', winding);
+    const reverse = stockPiece('turn', -winding);
+    const run = stockPiece('long');
+    const pocket = [entry, ...reach, reverse, run, reverse, ...reach, entry];
+    // Four 28 m sockets and the 112 m run advance 224 m along the original heading.
+    // The facing leg adds the same advance, so the detour leaves closure intact.
+    const from = legs[leg][0]?.kind === 'shuffle' ? 2 : legs[leg][0]?.kind === 'start' ? 1 : 0;
+    legs[leg].splice(from, 0, ...pocket);
+    opposite[leg].push(stockPiece('long'), stockPiece('long'));
   }
   let remaining = count - 2 * corners.length
     - [...legs, ...opposite].reduce((total, leg) => total + leg.length, 0);
