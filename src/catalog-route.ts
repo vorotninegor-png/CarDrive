@@ -5,20 +5,21 @@ import type { TurnModule } from './track-shapes';
 export const routeTurns: Kind[] = ['flat45', 'flat90', 'flat135', 'flat180', 'bank45', 'bank90', 'bank135', 'bank180', 'verticalHairpin'];
 export function catalogRoute(count: number, lanes: number, required: ReadonlySet<Kind>, random: () => number) {
   const selected = [...required].filter(kind => routeTurns.includes(kind) || kind === 'hairpin');
+  const winding = random() < .5 ? -1 : 1;
   if (!selected.length) return undefined;
   const corners: Piece[] = [];
   let angle = 0;
   for (const kind of selected) {
     const sign = angle > 135 ? -1 : 1;
-    const piece = stockPiece(kind, kind === 'verticalHairpin' ? 1 : sign);
+    const piece = stockPiece(kind, winding * (kind === 'verticalHairpin' ? 1 : sign));
     corners.push(piece);
-    angle += piece.angle;
+    angle += piece.angle * winding;
   }
   while (angle !== 180 && corners.length < 18) {
     const delta = 180 - angle;
     const change = Math.sign(delta) * Math.min(Math.abs(delta), 135);
     const kind = ('flat' + Math.abs(change)) as TurnModule;
-    corners.push(stockPiece(kind, Math.sign(change)));
+    corners.push(stockPiece(kind, winding * Math.sign(change)));
     angle += change;
   }
   if (angle !== 180) return undefined;

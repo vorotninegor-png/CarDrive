@@ -39,3 +39,11 @@ it('keeps the lower road clear of bridge legs and caps supports below the deck',
     expect(part.center.y + part.size.y / 2).toBeLessThan(6 - DECK_DEPTH);
   }
 });
+
+it('leaves the ballistic gap free of support frames', () => {
+  const net = compileLayout({ name: 'Трамплин', lanes: 4, pieces: [stockPiece('swapJump')] });
+  const frames = trackSupports(net, ['swapJump'], tableSurface(net, ['swapJump']), true);
+  expect(frames.size).toBeGreaterThan(0);
+  expect(net.base.points.some(point => point.gap)).toBe(true);
+  for (const index of frames.keys()) expect(net.base.points[index].gap).toBe(false);
+});

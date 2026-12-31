@@ -83,7 +83,7 @@ export function trackSupports(network: Network, kinds: readonly Kind[], floor: n
   let last = -Infinity;
   for (let i = 0; i + 1 < base.points.length; i++) {
     const p = base.points[i];
-    if (p.s - last < (p.position.y > .7 ? 9 : 16) || p.up.y < .75 || !table && p.position.y < .7
+    if (p.gap || p.s - last < (p.position.y > .7 ? 9 : 16) || p.up.y < .75 || !table && p.position.y < .7
       || skipFrames.has(kinds[p.piece])) continue;
     const beam: SupportBox = {
       center: p.position.clone().addScaledVector(p.up, -DECK_DEPTH - .10),

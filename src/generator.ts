@@ -353,7 +353,9 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
       if (network.closed && fitsBoard(network, layout.board) && firstUnsafeBoost(layout, network, magnet) < 0
         && [...required].every(kind => pieces.some(piece => piece.kind === kind))
         && network.courses.every(route => isDriveable(route.points, magnet, true))) return { layout, network };
-      reason = network.issue || 'Выбранные детали не образовали безопасный маршрут в границах площадки.';
+      reason = network.issue || (!fitsBoard(network, layout.board)
+        ? 'Компоновка выбранных деталей выходит за пределы площадки 840 × 840 м.'
+        : 'С выбранными деталями не найден безопасный маршрут для всех дорожек.');
       continue;
     }
     if (!legacyShuffle && !required.size && (level >= 5 || count < 60) && attempt < 4) {

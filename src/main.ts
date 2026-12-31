@@ -113,7 +113,11 @@ function start() {
   const undo: Layout[] = [], redo: Layout[] = [];
   const dialog = find<HTMLDialogElement>('save-dialog');
   const lastTrack = history().find(item => item.layout.board)?.layout;
-  let layout = lastTrack ? migrateTrack(lastTrack) : buildTrack(222, 8, 4, 50, 16418, ['bridge', 'chicane', 'spiral', 'asyncLoop']).layout;
+  let layout: Layout = lastTrack ? migrateTrack(lastTrack) : {
+    ...buildTrack(120, 8, 4, +magnet.value, 16418).layout,
+    world: { ...defaults, theme: 'circuit', seed: 'CarDrive',
+      quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high' },
+  };
   let course = compileLayout(layout);
   let collision: RoadCollision | undefined;
   let driver = new Driver(course.courses, bestLap(layout), +magnet.value, course.count, 0, course.permutation);

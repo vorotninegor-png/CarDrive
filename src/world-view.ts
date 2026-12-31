@@ -211,7 +211,7 @@ export function worldView() {
   return { root, replace, frame(camera: Vector3, dt: number, layout: Layout, overview: boolean, effects: boolean) {
     if (effects) { time += dt; wind.value = time * 1.15; }
     terrain?.setTime(time);
-    if (clouds) { clouds.visible = effects; clouds.position.x = Math.sin(time / 74) * 145; }
+    if (clouds) { clouds.visible = effects && !overview; clouds.position.x = Math.sin(time / 74) * 145; }
     const night = layout.world?.time === 'night' ? 1 : layout.world?.time === 'cycle' ? Math.max(0, -.5 - Math.cos(time / 24)) * 2 : 0;
     for (const light of lights) light.intensity = effects ? 155 * night : 0;
     for (const { group, x, z } of groups.values()) {
