@@ -2,9 +2,10 @@ import { stockPiece, straightUnits } from './stock';
 import type { Kind, Piece } from './track';
 import { elevationModules, isElevationModule, oppositeGrade, type TurnModule } from './track-shapes';
 
-export const routeTurns: Kind[] = ['flat45', 'flat90', 'flat135', 'flat180', 'bank45', 'bank90', 'bank135', 'bank180', 'verticalHairpin', 'riseTurn', 'fallTurn', 'mergeTaperTurn', 'doubleLoopExit'];
+export const routeTurns: Kind[] = ['flat45', 'flat90', 'flat135', 'flat180', 'bank45', 'bank90', 'bank135', 'bank180', 'verticalHairpin', 'riseTurn', 'fallTurn', 'mergeTaperTurn', 'doubleLoopExit', 'tunnelTurn'];
 export function catalogRoute(count: number, lanes: number, required: ReadonlySet<Kind>, random: () => number, infield = 0) {
-  const selected = [...required].filter(kind => routeTurns.includes(kind) || kind === 'hairpin');
+  const selected = [...required].filter(kind => (routeTurns.includes(kind) && kind !== 'tunnelTurn') || kind === 'hairpin');
+  if (required.has('tunnelTurn') && !selected.includes('flat45')) selected.push('flat45');
   const winding = random() < .5 ? -1 : 1;
   if (infield >= 9 && selected.length > 3) {
     // Change the order of the actual catalogue bends as well as the intervening straights.
@@ -40,7 +41,7 @@ export function catalogRoute(count: number, lanes: number, required: ReadonlySet
   }
   const spans = legs.map(leg => leg.reduce((sum, piece) => sum + piece.length, 0));
   const spanOf = (kind: Kind) => straightUnits[kind] ?? (isElevationModule(kind) ? elevationModules[kind].length / 2 : 0);
-  const items = [...required].filter(kind => !selected.includes(kind) && kind !== 'start' && kind !== 'shuffle')
+  const items = [...required].filter(kind => !selected.includes(kind) && kind !== 'tunnelTurn' && kind !== 'start' && kind !== 'shuffle')
     .sort((a, b) => spanOf(b) - spanOf(a));
   const shuffleLeg = Math.floor(random() * legs.length);
   for (const kind of items) {
@@ -137,6 +138,10 @@ export function catalogRoute(count: number, lanes: number, required: ReadonlySet
     const corner = corners[index % corners.length];
     return [...leg, index < corners.length ? corner : oppositeGrade(corner)];
   });
+  if (required.has('tunnelTurn')) {
+    const index = track.findIndex(piece => piece.kind === 'flat45');
+    track[index] = stockPiece('tunnelTurn', Math.sign(track[index].angle));
+  }
   const start = track.findIndex(piece => piece.kind === 'start');
   return track.slice(start).concat(track.slice(0, start));
 }

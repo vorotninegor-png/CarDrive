@@ -73,16 +73,22 @@ it('flies through a road gap and lands four cars on their mirrored rails without
   const collide = vehicleContacts(cars);
   const seen = new Set<number>();
   const airSamples: number[] = [];
+  const inverted = new Set<number>();
   for (let frame = 0; frame < 1800 && cars.some(car => car.state !== 'finished'); frame++) {
     for (const [i, car] of cars.entries()) {
       car.step({ gas: car.speed < 22, brake: car.speed > 22.5 }, 1 / 120);
-      if (car.jumping) seen.add(i);
+      if (car.jumping) {
+        seen.add(i);
+        const pose = car.pose;
+        if (pose && (i === 0 || i === 3 ? pose.up.y : pose.forward.z) < -.8) inverted.add(i);
+      }
     }
     if (cars[0].jumping) airSamples.push(cars[0].airPosition.y);
     collide();
-    if (cars.some(car => car.state === 'crashed')) throw Error('Столкновение при прыжке');
+    if (cars.some(car => car.state === 'crashed')) throw Error(cars.map(car => car.reason + ' · ' + car.distance.toFixed(2)).join(' / '));
   }
   expect(seen.size).toBe(4);
+  expect(inverted.size).toBe(4);
   expect(airSamples.length).toBeGreaterThan(16);
   const middle = Math.floor(airSamples.length / 2);
   expect((airSamples[middle + 1] - 2 * airSamples[middle] + airSamples[middle - 1]) * 120 ** 2).toBeCloseTo(-10, 2);
@@ -136,8 +142,8 @@ it('conserves horizontal flight velocity and lands across the intended speed ran
     }
     cars.forEach((car, index) => {
       const trail = samples[index];
-      expect(trail.length, lanes + '/' + speed + '/' + index).toBeGreaterThan(10);
-      expect(car.state, car.reason).toBe('driving');
+      expect(trail.length, lanes + '/' + speed + '/' + index + ' ' + car.reason).toBeGreaterThan(10);
+      expect(car.state, lanes + '/' + speed + '/' + index + ' ' + car.reason).toBe('driving');
       expect(car.lane, lanes + '/' + speed + '/' + index + ' flying:' + car.jumping + ' s:' + car.distance).toBe(lanes - 1 - index);
       const a = trail[3].clone().sub(trail[2]);
       const b = trail[8].clone().sub(trail[7]);

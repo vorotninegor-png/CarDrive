@@ -6,6 +6,7 @@ import { autoClose, kinds, generatorPalette, editorPalette, MAX_PIECES, type Lay
 import { buildTrack, planTracks, profiles, trackSeed, type TrackProfile } from './generator';
 import { BOARD_SIZE, centerBoard, fitsBoard } from './board';
 import { stockPiece, closeStockStraights } from './stock';
+import { presetTracks } from './preset-tracks';
 import { compileLayout, type Network } from './network';
 import { RoadCollision } from './road-collision';
 import { botController, botDifficulty, drivingPlans, playerTelemetry, raceProgress, startLanes } from './opponent';
@@ -25,7 +26,7 @@ import './style.css';
 const find = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const button = (id: string) => find<HTMLButtonElement>(id);
 const input = (id: string) => find<HTMLInputElement>(id);
-const sectionNames = ['menu', 'generate', 'editor', 'library', 'settings', 'multiplayer', 'race', 'local-setup', 'local-race'] as const;
+const sectionNames = ['menu', 'generate', 'editor', 'library', 'presets', 'settings', 'multiplayer', 'race', 'local-setup', 'local-race'] as const;
 type Screen = typeof sectionNames[number];
 type Mode = 'chase' | 'first' | 'free';
 const cameraNames: Record<Mode, string> = {
@@ -354,7 +355,7 @@ function start() {
     editorLength.value = piece ? String(Number(piece.length.toFixed(1))) : '';
     editorAngle.value = piece ? String(Number(piece.angle.toFixed(1))) : '';
     button('rotate').disabled = !piece || ['join', 'shuffle', 'start'].includes(piece.kind);
-    button('mirror').disabled = !piece?.stock || !(['turn', 'bank', 'hairpin', 'mergeTaperTurn', 'doubleLoopExit', 'riseTurn', 'fallTurn', 'levelLink'].includes(piece.kind) || isTurnModule(piece.kind));
+    button('mirror').disabled = !piece?.stock || !(['turn', 'bank', 'hairpin', 'mergeTaperTurn', 'doubleLoopExit', 'tunnelTurn', 'riseTurn', 'fallTurn', 'levelLink'].includes(piece.kind) || isTurnModule(piece.kind));
     button('delete').disabled = !piece;
     button('move-up').disabled = !canMove(-1);
     button('move-down').disabled = !canMove(1);
@@ -481,6 +482,24 @@ function start() {
       selected = to;
     });
   }
+  for (const track of presetTracks()) {
+    const row = document.createElement('div');
+    row.className = 'entry';
+    const load = document.createElement('button');
+    load.type = 'button';
+    load.textContent = track.name;
+    const details = document.createElement('small');
+    details.textContent = themes[track.world!.theme] + ' · ' + track.pieces.length + ' эл.';
+    load.append(details);
+    load.onclick = () => {
+      selected = -1;
+      undo.length = redo.length = 0;
+      change(structuredClone(track), true);
+      open('editor');
+    };
+    row.append(load);
+    find('preset-list').append(row);
+  }
   function renderLibrary() {
     for (const [id, tracks] of [['saved-list', saved()], ['history-list', history()]] as const) {
       const container = find(id);
@@ -529,7 +548,7 @@ function start() {
     icon.width = 50;
     icon.height = 30;
     const ink = icon.getContext('2d')!;
-    const laneCount = ['shuffle', 'wovenLoop', 'mergeTaper', 'mergeTaperTurn', 'doubleLoopExit', 'swapJump', 'asyncLoop'].includes(kind) ? 3 : 1;
+    const laneCount = ['shuffle', 'wovenLoop', 'mergeTaper', 'mergeTaperTurn', 'doubleLoopExit', 'splitDoubleLoop', 'tunnelSplit', 'swapJump', 'asyncLoop'].includes(kind) ? 3 : 1;
     const plans = compileLayout({ name: title, pieces: [stockPiece(kind)], lanes: laneCount }, false).courses;
     const sketch = plans[plans.length - 1].points.map(p => [
       p.position.z + p.position.x * .48, p.position.x * .37 - p.position.y,

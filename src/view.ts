@@ -17,6 +17,7 @@ import { surfaceGrain } from './surface-texture';
 import { worldView } from './world-view';
 import type { BoostPads } from './boost-pads';
 import { BOARD_SIZE } from './board';
+import { isTunnel, tunnelArch, tunnelGroups, tunnelOffset, tunnelRockface, tunnelSurface } from './tunnels';
 import { DECK_DEPTH, ROAD_HALF_WIDTH, tableSurface, trackSupports } from './supports';
 import { pointIndex } from './driver';
 import { carColors } from './race-map';
@@ -35,7 +36,9 @@ const vergeMaterial = new MeshStandardMaterial({ color: 0x918a7a, side: DoubleSi
 const detailedDecking = decking.clone();
 detailedDecking.bumpMap = roadGrain;
 detailedDecking.bumpScale = .014;
-const tunnelShell = new MeshStandardMaterial({ color: 0x41546c, roughness: .69, side: DoubleSide });
+const tunnelShell = new MeshStandardMaterial({ color: 0x777b79, roughness: .86, side: DoubleSide });
+const tunnelRock = new MeshStandardMaterial({ color: 0x68665c, roughness: 1, flatShading: true, side: DoubleSide });
+const tunnelLamp = new MeshStandardMaterial({ color: 0xffe6ad, emissive: 0xffcb74, emissiveIntensity: 1.8, side: DoubleSide });
 const sleepers = new MeshStandardMaterial({ color: 0x292b2d, roughness: .78, side: DoubleSide });
 export const elementColors: Partial<Record<Kind, number>> = {
   straight: 0x16616e, turn: 0x267e88, climb: 0x4b76cb, descent: 0x4b76cb,
@@ -263,6 +266,8 @@ export function view(host: HTMLElement) {
     const surfaces = { positions: [] as number[], colors: [] as number[], indices: [] as number[] };
     const guides = { positions: [] as number[], indices: [] as number[] };
     const casing = { positions: [] as number[], indices: [] as number[] };
+    const rock = { positions: [] as number[], indices: [] as number[] };
+    const lamps = { positions: [] as number[], indices: [] as number[] };
     const slot = { positions: [] as number[], indices: [] as number[] };
     const edges = { positions: [] as number[], colors: [] as number[], indices: [] as number[] };
     const fascia = { positions: [] as number[], indices: [] as number[] };
@@ -280,15 +285,40 @@ export function view(host: HTMLElement) {
     for (let i = chunk.from; i < chunk.to; i += stride) {
       if (course.points[i].gap || course.points[Math.min(i + stride, chunk.to)].gap) continue;
       const kind = layout.pieces[course.points[i].piece].kind;
-      if (kind === 'tunnel') {
+      if (isTunnel(kind)) {
         const a = course.points[i], b = course.points[Math.min(i + stride, chunk.to)];
-        const wall = (network.count * LANE_SPACE) / 2 + .13;
-        const first = casing.positions.length / 3;
-        for (const point of [a, b]) for (const [offset, height] of [[-wall, -.05], [-wall, 1.18], [-wall * .76, 1.58], [wall * .76, 1.58], [wall, 1.18], [wall, -.05]]) {
-          previous.copy(point.position).addScaledVector(point.right, offset).addScaledVector(point.up, height);
-          casing.positions.push(previous.x, previous.y, previous.z);
+        const end = b.piece === a.piece ? b.t : 1;
+        const split = kind === 'tunnelSplit';
+        const portal = split ? .30 : .12;
+        if (a.t >= portal && end <= 1 - portal) {
+          for (const [first, last] of tunnelGroups(network.count, split)) {
+            const middle = (first + last - network.count) * LANE_SPACE / 2;
+            const from = middle + (split ? tunnelOffset(first, network.count, a.t) : 0);
+            const to = middle + (split ? tunnelOffset(first, network.count, end) : 0);
+            const half = (last - first - 1) * LANE_SPACE / 2 + ROAD_HALF_WIDTH + .23;
+            const arch = tunnelArch(half);
+            tunnelSurface(casing, a, b, arch, arch, from, to);
+            if (Math.floor(a.s / 4) !== Math.floor(b.s / 4)) {
+              const bulb = [[-.25, 2.58], [.25, 2.58]] as const;
+              tunnelSurface(lamps, a, b, bulb, bulb, from, to);
+            }
+            const nearPortal = a.t - portal < .017 || 1 - portal - end < .017;
+            if (nearPortal) {
+              const lip = arch.map(([x, y]) => [x * 1.10, y + .24] as const);
+              tunnelSurface(rock, a, b, lip, lip, from, to);
+              tunnelSurface(casing, a, a, arch, lip, from, from);
+              tunnelSurface(casing, b, b, lip, arch, to, to);
+            }
+          }
+          if (naturalRoad) {
+            const half = network.count * LANE_SPACE / 2 + (split ? 2.6 : 0);
+            const crown = kind === 'tunnelMountain' ? 16 : kind === 'tunnelRock' ? 3 : 8;
+            const profile = (t: number) => tunnelRockface(half,
+              crown * Math.sin(Math.PI * (t - portal) / (1 - 2 * portal)) ** .65, t * 26);
+            const entry = profile(a.t), exit = profile(end);
+            tunnelSurface(rock, a, b, entry, exit, 0, 0);
+          }
         }
-        for (let n = 0; n < 5; n++) casing.indices.push(first+n, first+n+6, first+n+1, first+n+1, first+n+6, first+n+7);
       }
       const flat = kind === 'shuffle' && network.flatShuffle;
       if (flat) {
@@ -307,6 +337,21 @@ export function view(host: HTMLElement) {
             fascia.positions.push(previous.x, previous.y, previous.z);
           }
           fascia.indices.push(first, first + 1, first + 2, first + 1, first + 3, first + 2);
+        }
+      }
+      if (kind === 'swapJump' && network.count > 1) {
+        const a = course.points[i], b = course.points[Math.min(i + stride, chunk.to)];
+        // Between the individually pitched ramps, both approaches use one continuous deck.
+        if (b.t <= .26 || a.t >= .84) {
+          const first = surfaces.positions.length / 3;
+          for (const index of [i, Math.min(i + stride, chunk.to)]) for (const side of [-1, 1]) {
+            const point = network.courses[side < 0 ? 0 : network.count - 1].points[index];
+            previous.copy(point.position).addScaledVector(point.right, side * ROAD_HALF_WIDTH).addScaledVector(point.up, -.025);
+            surfaces.positions.push(previous.x, previous.y, previous.z);
+          }
+          surfaces.indices.push(first, first + 2, first + 1, first + 1, first + 2, first + 3);
+          tint.setHex(0x454742);
+          for (let n = 0; n < 4; n++) surfaces.colors.push(tint.r, tint.g, tint.b);
         }
       }
       for (const [lane, route] of network.courses.entries()) {
@@ -414,12 +459,13 @@ export function view(host: HTMLElement) {
       mesh.receiveShadow = shape === shoulders;
       group.add(mesh);
     }
-    if (casing.indices.length) {
+    for (const [shape, material] of [[casing, tunnelShell], [rock, tunnelRock], [lamps, tunnelLamp]] as const) {
+      if (!shape.indices.length) continue;
       const canopy = new BufferGeometry();
-      canopy.setAttribute('position', new Float32BufferAttribute(casing.positions, 3));
-      canopy.setIndex(casing.indices);
+      canopy.setAttribute('position', new Float32BufferAttribute(shape.positions, 3));
+      canopy.setIndex(shape.indices);
       canopy.computeVertexNormals();
-      group.add(new Mesh(canopy, tunnelShell));
+      group.add(new Mesh(canopy, material));
     }
     if (detailed && instance) { ties.count = instance; group.add(ties); }
     const structure = [];

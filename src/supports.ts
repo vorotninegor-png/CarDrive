@@ -1,3 +1,4 @@
+import { isTunnel } from './tunnels';
 import { Box3, Matrix4, Quaternion, Vector3 } from 'three';
 import type { Network } from './network';
 import type { Kind, TrackPoint } from './track';
@@ -27,7 +28,7 @@ function addDeckCorners(box: Box3, point: TrackPoint, top: number, bottom = DECK
 export function tableSurface(network: Network, kinds: readonly Kind[]) {
   const box = new Box3();
   for (const lane of network.courses) for (const point of lane.points) {
-    addDeckCorners(box, point, kinds[point.piece] === 'tunnel' ? 1.58 : .32, DECK_DEPTH + .04);
+    addDeckCorners(box, point, isTunnel(kinds[point.piece]) ? 2.7 : .32, DECK_DEPTH + .04);
   }
   return Math.min(DEFAULT_FLOOR, box.min.y - .08);
 }
@@ -53,7 +54,7 @@ export function trackSupports(network: Network, kinds: readonly Kind[], floor: n
   for (const lane of network.courses) {
     for (let i = 0; i + 1 < lane.points.length; i++) {
       const a = lane.points[i], b = lane.points[i + 1];
-      const top = kinds[a.piece] === 'tunnel' ? 1.58 : .86;
+      const top = isTunnel(kinds[a.piece]) ? 2.7 : .86;
       const bounds = new Box3();
       addDeckCorners(bounds, a, top);
       addDeckCorners(bounds, b, top);

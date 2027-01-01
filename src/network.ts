@@ -1,4 +1,5 @@
-import { JUMP_LANDING, jumpProfile } from './jump';
+import { JUMP_LANDING, JUMP_LIP, jumpProfile } from './jump';
+import { tunnelOffset } from './tunnels';
 import { mergeWidth } from './track-shapes';
 
 import { Vector3 } from 'three';
@@ -73,6 +74,8 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
       let lateral = laneOffset(lane, count);
       let up = point.up.clone();
       let nextLane = lane;
+      let guided = point.guided;
+      let airTrick: TrackPoint['airTrick'];
       if (kind === 'shuffle' && count > 1) {
         nextLane = (lane + direction) % count;
         const crossing = legacyShuffle ? smooth((point.t - .30) / .40) : smooth((point.t - .10) / .80);
@@ -88,11 +91,23 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
         ? mergeWidth(point.t, kind === 'mergeTaperTurn') : 0;
       const mergeZone = merge > 0;
       if (mergeZone) lateral *= 1 - merge;
+      if (!legacyShuffle && kind === 'tunnelSplit') lateral += tunnelOffset(lane, count, point.t);
+      if (!legacyShuffle && kind === 'splitDoubleLoop' && count > 1) {
+        const t = point.t;
+        const split = smooth((t - .465) / .12) * smooth((.91 - t) / .11);
+        lateral += (lane < Math.floor(count / 2) ? -1 : 1) * 2.4 * split;
+      }
       if (!legacyShuffle && kind === 'swapJump') {
         const exit = switchLane(point.piece, lane);
         const shape = jumpProfile(point.t, layout.pieces[point.piece].length, lane, lateral, laneOffset(exit, count),
           layout.pieces[point.piece].jumpAngles);
         lateral = shape.lateral;
+        const outside = lane === 0 || lane === count - 1;
+        const seed = layout.world?.seed ?? layout.name;
+        const variant = (point.piece + (seed.charCodeAt(0) || 0) + (seed.charCodeAt(seed.length - 1) || 0)) % 2 ? -1 : 1;
+        const sign = variant * (lane < Math.ceil(count / 2) ? 1 : -1);
+        airTrick = { axis: outside ? 'roll' : 'pitch', sign };
+        if (outside && point.t < JUMP_LIP) up.applyAxisAngle(point.forward, sign * .38 * smooth((point.t - .22) / .19));
         position.addScaledVector(point.up, shape.height);
         if (point.t >= JUMP_LANDING) nextLane = exit;
       }
@@ -105,6 +120,7 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
         const stagger = kind === 'asyncLoop' || woven ? .08 * lane / Math.max(1, count - 1) : 0;
         const entry = .18 + stagger;
         const exit = (woven ? .53 : .73) + stagger;
+        if (!legacyShuffle) guided = phaseTime >= entry && phaseTime <= exit;
         const length = layout.pieces[point.piece].length / repetitions;
         const radius = woven ? 10 + lane * 4.2 : layout.pieces[point.piece].radius ?? Math.min(10, Math.max(4.7, length * .13));
         const axis = woven ? length * .31 + lane * .40 : length * (.26 + stagger);
@@ -140,12 +156,14 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
       if (previous) length += previous.distanceTo(position);
       previous = position;
       const last = i === base.points.length - 1;
-      return { ...point, mergeZone, merged: merge > .999, position, up, forward: point.forward.clone(), right: point.right.clone(),
+      return { ...point, guided, airTrick, mergeZone, merged: merge > .999, position, up, forward: point.forward.clone(), right: point.right.clone(),
         curvature: point.curvature.clone(), s: length, lane: last && kind === 'shuffle' ? (lane + direction) % count : nextLane };
     });
     for (let i = 1; i < points.length - 1; i++) {
       const p = points[i], a = points[i - 1], b = points[i + 1];
-      p.forward.copy(b.position).sub(a.position).normalize();
+      const from = a.gap && !p.gap ? p : a;
+      const to = b.gap && !p.gap ? p : b;
+      p.forward.copy(to.position).sub(from.position).normalize();
       p.up.addScaledVector(p.forward, -p.up.dot(p.forward)).normalize();
       p.right.crossVectors(p.up, p.forward).normalize();
     }
@@ -173,7 +191,12 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
         b = next.points[index];
         to = course.length + b.s;
       }
-      p.curvature.copy(b.forward).sub(a.forward).divideScalar(Math.max(.02, to - from));
+      // The guide stops at the lip. Samples across a jump gap cannot define rail curvature.
+      if (p.airTrick && (a.gap || b.gap)) {
+        if (p.gap || a.gap && b.gap) p.curvature.set(0, 0, 0);
+        else if (a.gap) p.curvature.copy(b.forward).sub(p.forward).divideScalar(Math.max(.02, to - p.s));
+        else p.curvature.copy(p.forward).sub(a.forward).divideScalar(Math.max(.02, p.s - from));
+      } else p.curvature.copy(b.forward).sub(a.forward).divideScalar(Math.max(.02, to - from));
     }
   }
   if (inspect && base.closed && !issue && courses.length > 0) {

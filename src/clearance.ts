@@ -1,4 +1,5 @@
 
+import { isTunnel } from './tunnels';
 import { Vector3 } from 'three';
 import type { Course, Piece } from './track';
 
@@ -48,9 +49,11 @@ export function conflicts(courses: Course[], shift: number | readonly number[], 
   for (const [rail, route] of courses.entries()) {
     for (let i = 0; i + 1 < route.points.length;) {
       let j = i + 1;
-      while (j + 1 < route.points.length && route.points[j + 1].s - route.points[i].s < 1.15) j++;
+      while (j + 1 < route.points.length && route.points[j].gap === route.points[i].gap
+        && route.points[j + 1].gap === route.points[i].gap && route.points[j + 1].s - route.points[i].s < 1.15) j++;
       const a = route.points[i], b = route.points[j];
       i = j;
+      if (a.gap || b.gap) continue;
       const forward = b.position.clone().sub(a.position);
       const size = forward.length();
       if (size < 1e-4) continue;
@@ -58,7 +61,7 @@ export function conflicts(courses: Course[], shift: number | readonly number[], 
       const across = a.up.clone().add(b.up).cross(forward).normalize();
       if (across.lengthSq() < .9) { problems.add(a.piece); continue; }
       const up = forward.clone().cross(across).normalize();
-      const covered = pieces[a.piece]?.kind === 'tunnel';
+      const covered = isTunnel(pieces[a.piece]?.kind);
       const span: Span = { position: a.position.clone().lerp(b.position, .5).addScaledVector(up, covered ? .754 : .31),
         axes: [across, up, forward], half: [.817, covered ? .87 : .445, size / 2 + .025], rail, piece: a.piece, mergeZone: !!a.mergeZone, t: a.t, from: a.s, to: b.s };
       const p = span.position;

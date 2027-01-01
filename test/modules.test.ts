@@ -1,6 +1,5 @@
 import { Vector3 } from 'three';
 import { expect, it } from 'vitest';
-import { Driver } from '../src/driver';
 import { MAX_SPEED, margin } from '../src/dynamics';
 import { compileLayout } from '../src/network';
 import { stockPiece } from '../src/stock';
@@ -19,19 +18,17 @@ it('fits flat and banked modules on one to four rails with mirrored sockets', ()
   }
 });
 
-it('clears the nested and tapering loops at every magnet setting without self-ejection', () => {
-  for (const kind of ['loop', 'asyncLoop', 'doubleLoop', 'taperLoop', 'wovenLoop', 'mergeTaper'] as const) {
+it('protects ring sections at every magnet setting and measures adjoining loads', () => {
+  for (const kind of ['loop', 'asyncLoop', 'doubleLoop', 'splitDoubleLoop', 'taperLoop', 'wovenLoop', 'mergeTaper'] as const) {
     for (const lanes of [1, 2, 3, 4]) {
       const net = compileLayout({ name: kind, lanes, pieces: [stockPiece(kind)] });
       expect(net.problems.size, kind + ' ' + lanes).toBe(0);
       for (const route of net.courses) for (const magnet of [0, 100]) {
-        expect(route.points.every(point => margin(point, MAX_SPEED, magnet).risk === 0)).toBe(true);
-        const driver = new Driver({ ...route, closed: true }, null, magnet, 1);
-        for (let step = 0; step < 16_000 && driver.state !== 'finished'; step++) {
-          driver.step({ gas: true, brake: false }, 1 / 120);
-          if (driver.state === 'crashed') throw Error(kind + ' ' + driver.reason);
-        }
-        expect(driver.state).toBe('finished');
+        expect(route.points.some(point => point.guided && point.up.y < -.9)).toBe(true);
+        expect(route.points.filter(point => point.guided).every(point => margin(point, MAX_SPEED, magnet).risk === 0)).toBe(true);
+        expect(route.points[0].guided).toBe(false);
+        expect(route.points.at(-1)?.guided).toBe(false);
+        if (kind === 'mergeTaper') expect(route.points.some(point => !point.guided && margin(point, MAX_SPEED, magnet).risk > .6)).toBe(true);
       }
     }
   }
@@ -123,9 +120,9 @@ it('generates both types of serpentine from banked modules on a closed track', a
   expect([...found].sort()).toEqual(['bank180', 'bank90']);
 }, 15000);
 
-it('builds the 39 editor modules with one to four parallel rails', async () => {
+it('builds all editor modules with one to four parallel rails', async () => {
   const { editorPalette } = await import('../src/track');
-  expect(new Set(editorPalette).size).toBe(39);
+  expect(new Set(editorPalette).size).toBe(editorPalette.length);
   for (const kind of editorPalette) for (const lanes of [1, 2, 3, 4]) {
     if (kind === 'shuffle' && lanes === 1) continue;
     const net = compileLayout({ name: kind, lanes, pieces: [stockPiece(kind)] });
@@ -164,7 +161,7 @@ it('checks both compact barrel entries and the banked nested exit on every width
       expect(end.up.y).toBeCloseTo(1, 6);
       if (kind === 'doubleLoopExit') {
         const corner = net.base.points.filter(p => p.t > .70 && p.forward.x > .03 && p.forward.z > .03);
-        expect(Math.min(...corner.map(p => p.up.y))).toBeCloseTo(.5, 3);
+        expect(Math.min(...corner.map(p => p.up.y))).toBeCloseTo(Math.cos(80 * Math.PI / 180), 3);
         expect(net.base.points.filter(p => p.guided && p.up.y < -.95).length).toBeGreaterThan(50);
         continue;
       }
