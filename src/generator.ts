@@ -12,7 +12,7 @@ import { compile, CLOSURE_BUDGET, kinds, MAX_PIECES, MIN_PIECES, generatorPalett
 export type Generated = { layout: Layout; network: Network };
 type Point = [number, number];
 type Slot = { size: number } | { piece: Piece };
-type Crossing = { edge: number; offset: number; elevated: boolean };
+type Crossing = { edge: number; offset: number; elevated: boolean; exact?: true };
 
 const COMPACT_SIDE = 400;
 const MAX_SIDE = Math.floor((BOARD_SIZE - 40) / 2);
@@ -134,13 +134,67 @@ function crossedFootprint(random: () => number, side: number) {
   return { points, crossing: -1, crossings };
 }
 
-function diagonalLinks(plan: Slot[], lanes: number, level: number, random: () => number): Slot[] | undefined {
+// Integer socket coordinates in three different families. The start is later placed
+// on a 45° section, so these crossing axes are diagonal relative to the board.
+const infieldShapes: Point[][] = [
+  [[210, 0], [210, 180], [125, 180], [125, 70], [57, 70], [57, 180], [0, 180],
+    [0, -205], [-88, -205], [-88, -90], [-160, -90], [-160, -205], [-217, -205], [-217, 0]],
+  [[220, 0], [220, 168], [-87, 168], [-87, -170], [124, -170], [124, 72], [-215, 72], [-215, 0]],
+  [[225, 20], [225, 195], [-68, 195], [-68, -190], [132, -190], [132, -42], [-214, -42], [-214, 20]],
+];
+
+function diagonalFootprint(family: number, side: number, random: () => number) {
+  const template = infieldShapes[family];
+  // Vary the sockets independently along the two axes while keeping each leg straight.
+  const coordinate = (axis: 0 | 1) => {
+    const sockets = new Map([...new Set(template.map(point => point[axis]))]
+      .map(value => [value, Math.round(value * (side / 440) + 14 * (random() - .5))]));
+    return (value: number) => sockets.get(value)!;
+  };
+  const x = coordinate(0), z = coordinate(1);
+  const points: Point[] = template.map(point => [x(point[0]), z(point[1])]);
+  const legs = points.map(([a, b], edge) => {
+    const [c, d] = points[(edge + 1) % points.length];
+    return { edge, x: a, z: b, dx: c - a, dz: d - b };
+  });
+  const intersections = legs.filter(leg => leg.dx).flatMap(across => legs.filter(leg => leg.dz).flatMap(along => {
+    const dx = (along.x - across.x) / across.dx;
+    const dz = (across.z - along.z) / along.dz;
+    return dx > 0 && dx < 1 && dz > 0 && dz < 1
+      ? [[{ edge: across.edge, offset: Math.abs(along.x - across.x) },
+        { edge: along.edge, offset: Math.abs(across.z - along.z) }] as const] : [];
+  }));
+  const spacing = (index: number, crossings: Crossing[]) => {
+    const leg = legs[index];
+    const edgeLength = Math.abs(leg.dx || leg.dz);
+    let end = CORNER_CUT;
+    for (const crossing of crossings.filter(hit => hit.edge === index).sort((a, b) => a.offset - b.offset)) {
+      const half = (crossing.elevated ? straightUnits.bridge! : 2 * straightUnits.straight!) / 2;
+      if (crossing.offset - half < end) return false;
+      end = crossing.offset + half;
+    }
+    return end <= edgeLength - CORNER_CUT;
+  };
+  const first = Math.floor(random() * 2 ** intersections.length);
+  const layouts = 2 ** intersections.length;
+  for (let alternative = 0; alternative < layouts; alternative++) {
+    const mask = (first + alternative) % layouts;
+    const crossings = intersections.flatMap(([a, b], index): Crossing[] => {
+      const elevated = Boolean(mask & 2 ** index);
+      return [{ ...a, elevated, exact: true }, { ...b, elevated: !elevated, exact: true }];
+    });
+    if (legs.every(leg => spacing(leg.edge, crossings))) return { points, crossing: -1, crossings };
+  }
+}
+
+function diagonalLinks(plan: Slot[], lanes: number, level: number, random: () => number, diagonalStart = false): Slot[] | undefined {
   const kind = level >= 7 && random() < .65 ? 'bank45' : 'flat45';
   const sign = random() < .5 ? 1 : -1;
   const diagonal = random() < .45 ? 'long' : 'straight';
+  const spanParts: Kind[] = diagonalStart ? ['long', 'straight'] : [diagonal];
   const bend = (direction: number) => [
-    stockPiece(kind, direction), stockPiece(diagonal), stockPiece(kind, -direction),
-    stockPiece(kind, -direction), stockPiece(diagonal), stockPiece(kind, direction),
+    stockPiece(kind, direction), ...spanParts.map(part => stockPiece(part)), stockPiece(kind, -direction),
+    stockPiece(kind, -direction), ...spanParts.map(part => stockPiece(part)), stockPiece(kind, direction),
   ];
   // Opposite headings cancel the equal socket advance, including its fractional part.
   const advance = compile(bend(sign), false, lanes).points.at(-1)!.position.z;
@@ -158,11 +212,16 @@ function diagonalLinks(plan: Slot[], lanes: number, level: number, random: () =>
     .map(b => ({ a, b, score: random() })));
   const pair = pairs.sort((a, b) => a.score - b.score)[0];
   if (!pair) return;
-  const change = (slot: typeof pair.a, direction: number): Slot[] => {
+  const change = (slot: typeof pair.a, direction: number, start = false): Slot[] => {
     const before = Math.floor((slot.size - span) * (.15 + random() * .7));
-    return [{ size: before }, ...bend(direction).map(piece => ({ piece })), { size: slot.size - span - before }];
+    const pieces = bend(direction);
+    if (start) {
+      pieces[1] = stockPiece(lanes > 1 ? 'shuffle' : 'long');
+      pieces[2] = stockPiece('start');
+    }
+    return [{ size: before }, ...pieces.map(piece => ({ piece })), { size: slot.size - span - before }];
   };
-  return plan.flatMap((slot, index) => index === pair.a.index ? change(pair.a, sign)
+  return plan.flatMap((slot, index) => index === pair.a.index ? change(pair.a, sign, diagonalStart)
     : index === pair.b.index ? change(pair.b, random() < .5 ? 1 : -1) : [slot]);
 }
 
@@ -234,13 +293,13 @@ function connect(points: Point[], bridge: number, entry: Piece[], turn: () => Ki
       slots.push({ size: approach }, { piece: stockPiece('bridge') });
       size = approach;
     }
-    const reserved = crossings.filter(crossing => crossing.edge === i);
+    const reserved = crossings.filter(crossing => crossing.edge === i).sort((a, b) => a.offset - b.offset);
     let consumed = edgeLength - CORNER_CUT - size;
     for (const crossing of reserved) {
       const pieces = crossing.elevated ? [stockPiece('bridge')] : underpass;
       const span = pieces.reduce((sum, piece) => sum + straightUnits[piece.kind]!, 0);
       const space = crossing.offset - span / 2 - consumed;
-      const approach = crossing.elevated ? space : 8 * Math.round(space / 8);
+      const approach = crossing.elevated || crossing.exact ? space : 8 * Math.round(space / 8);
       if (!span || approach < 0 || !Number.isInteger(approach)) return null;
       slots.push({ size: approach }, ...pieces.map(piece => ({ piece })));
       consumed += approach + span;
@@ -430,18 +489,22 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
   const expandedAttempts = expandedSide > COMPACT_SIDE && attempts === 30 ? 3 : 0;
   const preferInfield = !legacyShuffle && level >= 3 && count >= 180 && attempts === 30;
   const diagonalAttempts = preferInfield ? 10 : 0;
-  const infieldAttempts = preferInfield ? diagonalAttempts + 6 : 0;
+  const needsCatalog = !legacyShuffle && selection.some(kind => routeTurns.includes(kind) || isElevationModule(kind));
+  const crossingAttempts = preferInfield && !needsCatalog && !required.has('hairpin') ? 12 : 0;
+  const infieldAttempts = preferInfield ? crossingAttempts + diagonalAttempts + 6 : 0;
   const preferredAttempts = expandedAttempts + infieldAttempts;
   for (let pass = 0; pass < attempts + preferredAttempts; pass++) {
     const preferred = pass < preferredAttempts;
-    const expanded = preferred && pass < expandedAttempts;
+    const expanded = preferred && pass >= crossingAttempts && pass < crossingAttempts + expandedAttempts;
     const attempt = preferred ? pass : pass - preferredAttempts;
     const sideLimit = expanded ? expandedSide : COMPACT_SIDE;
     const checkInfield = preferred && preferInfield;
-    const useDiagonalLinks = checkInfield && attempt < diagonalAttempts && !required.has('hairpin');
+    const diagonalStart = checkInfield && attempt < crossingAttempts;
+    const useDiagonalLinks = checkInfield && !required.has('hairpin') && (diagonalStart
+      || attempt < crossingAttempts + expandedAttempts + diagonalAttempts);
     yield pass + 1;
     const random = makeRandom(seed + attempt * 4099);
-    if (!legacyShuffle && [...required].some(kind => routeTurns.includes(kind) || isElevationModule(kind))) {
+    if (needsCatalog) {
       const pieces = catalogRoute(count, lanes, required, random, checkInfield ? 1 + attempt % 4 : 0);
       if (!pieces) { if (checkInfield) continue; break; }
       const layout: Layout = { name: 'Трасса ' + count + ' × ' + level, pieces, lanes };
@@ -477,20 +540,24 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
       }
     }
     const entry: Piece[] = [];
-    if (!legacyShuffle && lanes > 1) entry.push(stockPiece('shuffle'));
-    if (required.has('start') || (count >= 12 ? attempt % 7 < 5 : lanes === 1 && attempt % 3 === 0)) entry.push(stockPiece('start'));
+    if (!diagonalStart && !legacyShuffle && lanes > 1) entry.push(stockPiece('shuffle'));
+    if (!diagonalStart && (required.has('start') || (count >= 12 ? attempt % 7 < 5 : lanes === 1 && attempt % 3 === 0))) entry.push(stockPiece('start'));
     if (legacyShuffle && lanes > 1) entry.push(stockPiece('shuffle'));
     const entrance = entry.reduce((sum, piece) => sum + straightUnits[piece.kind]!, 0);
     const useRectangle = !checkInfield && attempt >= 12 && attempt % 3 !== 2;
-    const woven = (count >= 70 || required.has('hairpin') && count >= 32) && (level >= 3 || required.has('bridge'))
+    const woven = !diagonalStart && (count >= 70 || required.has('hairpin') && count >= 32) && (level >= 3 || required.has('bridge'))
       && choices.includes('bridge') && (checkInfield || attempt % 7 < 5) && !useRectangle
       ? wovenFootprint(count, level, random, required.has('hairpin'), sideLimit, useDiagonalLinks) : undefined;
-    const crossed = useDiagonalLinks && attempt % 3 !== seed % 3 && choices.includes('bridge')
+    const crossing = diagonalStart && choices.includes('bridge') ? diagonalFootprint(
+      (seed + Math.floor(attempt / 4)) % infieldShapes.length,
+      Math.max(590, Math.min(840, Math.ceil(count / 3))), random) : undefined;
+    if (diagonalStart && !crossing) continue;
+    const crossed = !diagonalStart && useDiagonalLinks && attempt % 3 !== seed % 3 && choices.includes('bridge')
       ? crossedFootprint(random, sideLimit) : undefined;
-    const interior = crossed ?? woven;
+    const interior = crossing ?? crossed ?? woven;
     let shape = interior ?? (useRectangle ? rectangle(count - entry.length, entrance, choices, required.has('hairpin') && !required.has('turn') && !required.has('bank'))
       : footprint(count, level, quantum, entrance, attempt, random, sideLimit));
-    if (!woven && !useRectangle && required.has('hairpin') && attempt % 8 === 7) {
+    if (!interior && !useRectangle && required.has('hairpin') && attempt % 8 === 7) {
       const side = CUTS + quantum * Math.min(Math.floor((sideLimit - CUTS) / quantum), Math.ceil((entrance + count * (2 + attempt % 5)) / quantum));
       shape = { points: [[0, 0], [0, side], [CUTS, side], [CUTS, 0]], crossing: -1 };
     }
@@ -507,13 +574,14 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     required.has('hairpin') || level >= 6, features, safe.includes('straight') ? (interior ? [stockPiece('straight'), stockPiece('straight')] : [stockPiece('straight')])
       : safe.includes('long') ? [stockPiece('long')]
       : safe.includes('short') ? Array.from({ length: 8 }, () => stockPiece('short')) : [], interior?.crossings ?? []);
-    const mandatory = plan && reserve(plan, required, attempt, lanes);
-    if (!mandatory) continue;
-    const linked = useDiagonalLinks ? diagonalLinks(mandatory, lanes, level, random) : mandatory;
+    if (!plan) continue;
+    const linked = useDiagonalLinks ? diagonalLinks(plan, lanes, level, random, diagonalStart) : plan;
     if (!linked) continue;
-    const decorated = interior && attempt < 10 ? decorate(linked, choices, level, random) : linked;
+    const mandatory = reserve(linked, required, attempt, lanes);
+    if (!mandatory) continue;
+    const decorated = interior && attempt < 10 ? decorate(mandatory, choices, level, random) : mandatory;
     let pieces = fill(decorated, count, choices, level, random)
-      ?? (decorated === linked ? null : fill(linked, count, choices, level, random));
+      ?? (decorated === mandatory ? null : fill(mandatory, count, choices, level, random));
     if (!pieces && count <= 40) {
       const base = fill(mandatory, count - 1, choices, level, random);
       if (base) {
@@ -525,9 +593,13 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
         }
       }
     }
-    if (pieces && [...required].some(kind => !pieces.some(piece => piece.kind === kind))) continue;
-    if (!pieces) continue;
-    if (!legacyShuffle && lanes > 1) pieces.push(pieces.shift()!);
+    const assembled = pieces;
+    if (!assembled || [...required].some(kind => !assembled.some(piece => piece.kind === kind))) continue;
+    pieces = assembled;
+    if (diagonalStart) {
+      const start = pieces.findIndex(piece => piece.kind === 'start');
+      pieces = pieces.slice(start).concat(pieces.slice(0, start));
+    } else if (!legacyShuffle && lanes > 1) pieces.push(pieces.shift()!);
     const layout: Layout = { name: 'Трасса ' + count + ' × ' + level, pieces, lanes };
     let network = compileLayout(layout, true, legacyShuffle);
     if (!network.closed) { reason = network.issue; continue; }

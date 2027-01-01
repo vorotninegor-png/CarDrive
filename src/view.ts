@@ -555,6 +555,7 @@ export function view(host: HTMLElement) {
       camera.far = Math.max(camera.far, BOARD_SIZE * 1.75);
       camera.updateProjectionMatrix();
     } else {
+      camera.near = .045;
       camera.far = 710;
       camera.updateProjectionMatrix();
     }
@@ -674,6 +675,13 @@ export function view(host: HTMLElement) {
       });
     } else if (mode === 'free') orbit.update();
     lastOrbitDistance = camera.position.distanceTo(orbit.target);
+    if (mode === 'free') {
+      const near = Math.max(.045, lastOrbitDistance * .003);
+      if (Math.abs(camera.near - near) > .015) {
+        camera.near = near;
+        camera.updateProjectionMatrix();
+      }
+    }
     if (p && !layout.board && mode !== 'free') {
       grid.position.x = Math.round(p.position.x / 100) * 100;
       grid.position.z = Math.round(p.position.z / 100) * 100;

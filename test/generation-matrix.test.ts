@@ -93,3 +93,31 @@ it('uses the infield on 400-piece circuits, including routes with chosen modules
     }
   }
 }, 20000);
+
+it('places actual diagonal overpasses at different locations across the infield', () => {
+  const signatures = new Set<string>();
+  const crossingCounts = new Set<number>();
+  for (const seed of [16418, 98765, 46219, 123, 124, 125, 126, 127, 128]) {
+    const { layout, network } = buildTrack(400, 10, 4, 75, seed);
+    const { points, offsets } = network.base;
+    const [centerX, centerZ] = layout.board!;
+    const crossings = layout.pieces.flatMap((piece, index) => {
+      if (piece.kind !== 'bridge') return [];
+      const midpoint = points.slice(offsets[index], offsets[index + 1]).find(point => point.t >= .5);
+      if (!midpoint || Math.min(Math.abs(midpoint.forward.x), Math.abs(midpoint.forward.z)) < .6) return [];
+      const lower = points.find(point => point.piece !== index
+        && Math.hypot(point.position.x - midpoint.position.x, point.position.z - midpoint.position.z) < 3
+        && midpoint.position.y - point.position.y > 3
+        && Math.abs(point.forward.dot(midpoint.forward)) < .25);
+      return lower ? [[Math.round((midpoint.position.x - centerX) / 25), Math.round((midpoint.position.z - centerZ) / 25)]] : [];
+    });
+    expect(crossings.length, 'Seed ' + seed).toBeGreaterThanOrEqual(1);
+    expect(network.closed).toBe(true);
+    expect(network.problems.size).toBe(0);
+    expect(fitsBoard(network, layout.board!)).toBe(true);
+    signatures.add(JSON.stringify(crossings));
+    crossingCounts.add(crossings.length);
+  }
+  expect(signatures.size).toBeGreaterThanOrEqual(6);
+  expect(crossingCounts.size).toBeGreaterThanOrEqual(3);
+}, 25000);
