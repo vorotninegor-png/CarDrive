@@ -148,7 +148,8 @@
   <section id="generate" class="panel secondary" aria-labelledby="generate-title" hidden>
     <h2 id="generate-title">Генерация трассы</h2>
     <form id="generator">
-      <label>Число элементов <input id="piece-count" type="number" min="8" max="2500" value="100" required></label>
+      <label>Число элементов <input id="piece-count" type="number" min="8" max="2500" value="100" aria-describedby="piece-count-hint" required></label>
+      <p class="parts-hint" id="piece-count-hint">До 2500 элементов. Для замыкания игра может добавить детали.</p>
       <label>Дорожки <select id="generator-lanes"><option>1</option><option>2</option><option>3</option><option>4</option></select></label>
       <label>Сложность <output id="difficulty-value">4</output><input id="difficulty" type="range" min="1" max="10" value="4"></label>
       <fieldset class="generation-parts">

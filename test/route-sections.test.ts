@@ -1,8 +1,9 @@
 import { expect, it } from 'vitest';
-import { fitsBoard } from '../src/board';
-import { infieldShare, planTracks, stuntParts } from '../src/generator';
+import { boardBounds, fitsBoard } from '../src/board';
+import { infieldShare, planTracks, stuntParts, trackSeed } from '../src/generator';
 import { routeDefaults, type RouteOptions } from '../src/route-options';
 import { stockPiece } from '../src/stock';
+import { defaults } from '../src/world-layout';
 
 function generate(count: number, level: number, lanes: number, seed: number, options: Partial<RouteOptions> = {}) {
   const search = planTracks(count, level, lanes, 80, seed, [], false, undefined, 'auto', { ...routeDefaults, ...options });
@@ -60,3 +61,73 @@ it('compacts the playing area independently of the stock width', () => {
   const dense = generate(400, 7, 3, 512, { density: 100, styles: ['mixed'], stunts: 0 });
   expect(dense.layout.boardSize).toBeLessThan(spacious.layout.boardSize!);
 }, 20_000);
+
+it('puts long diagonals through the infield and changes where stock bridges cross', () => {
+  const locations = new Set<string>();
+  const bridgeCounts = new Set<number>();
+  for (const name of ['98765', '123', '16418', '46219']) {
+    const { network, layout } = generate(400, 8, 4, trackSeed(name));
+    const bounds = boardBounds(network);
+    const halfX = (bounds.maxX - bounds.minX) / 2, halfZ = (bounds.maxZ - bounds.minZ) / 2;
+    const cx = bounds.minX + halfX, cz = bounds.minZ + halfZ;
+    const points = network.base.points;
+    const bridge = points.filter((p, i) => layout.pieces[p.piece].kind === 'bridge'
+      && p.t >= .5 && points[i - 1]?.piece === p.piece && points[i - 1].t < .5);
+    expect(bridge.length, name).toBeGreaterThan(0);
+    expect(network.problems.size).toBe(0);
+    expect(infieldShare(network), name).toBeGreaterThan(.15);
+    expect(layout.pieces.filter(piece => Math.abs(piece.angle) >= 45).length, name).toBeGreaterThanOrEqual(28);
+    let diagonal = 0;
+    for (let i = 1; i < points.length; i++) {
+      const p = points[i];
+      if (Math.abs(p.position.x - cx) < halfX * .65 && Math.abs(p.position.z - cz) < halfZ * .65
+        && Math.min(Math.abs(p.forward.x), Math.abs(p.forward.z)) > .24 && p.curvature.lengthSq() < .00013) {
+        diagonal += p.s - points[i - 1].s;
+      }
+    }
+    expect(diagonal / network.base.length, name).toBeGreaterThan(.12);
+    const signature = bridge.map(p => {
+      const position = p.position;
+      expect(points.some(other => other.piece !== p.piece && position.y - other.position.y > 3.5
+        && Math.hypot(position.x - other.position.x, position.z - other.position.z) < 4), name).toBe(true);
+      return [Math.round((position.x - cx) / halfX * 10), Math.round((position.z - cz) / halfZ * 10)];
+    });
+    locations.add(JSON.stringify(signature));
+    bridgeCounts.add(bridge.length);
+  }
+  expect(locations.size).toBe(4);
+  expect(bridgeCounts.size).toBeGreaterThanOrEqual(2);
+}, 25_000);
+
+it('closes a 2500-piece circuit with bridges for varied lane counts, seeds and densities', () => {
+  for (const [name, lanes, density] of [['98765', 1, 70], ['81', 2, 25], ['55', 3, 100], ['46219', 4, 70]] as const) {
+    const { layout, network } = generate(2500, 9, lanes, trackSeed(name), { density });
+    expect(network.closed, name).toBe(true);
+    expect(network.problems.size).toBe(0);
+    expect(layout.pieces.length).toBeGreaterThanOrEqual(2500);
+    expect(layout.pieces.length).toBeLessThanOrEqual(2524);
+    expect(layout.pieces.some(piece => piece.kind === 'bridge'), name).toBe(true);
+    expect(fitsBoard(network, layout.board!, layout.boardSize)).toBe(true);
+  }
+}, 30_000);
+
+it('uses the centre of the terrain on a 100-piece mountain route', () => {
+  for (const seed of ['98765', '16418', '81']) {
+    const world = { ...defaults, seed, theme: 'alpine' as const, terrain: 85 };
+    const plans = planTracks(100, 10, 4, 50, trackSeed(seed), [], false, world, 'auto', routeDefaults);
+    let route = plans.next();
+    while (!route.done) route = plans.next();
+    const { layout, network } = route.value;
+    expect(network.closed, seed).toBe(true);
+    const [cx, cz] = layout.board!;
+    const b = boardBounds(network);
+    const halfX = (b.maxX - b.minX) / 2, halfZ = (b.maxZ - b.minZ) / 2;
+    const points = network.base.points;
+    const depth = (point: typeof points[number]) => Math.max(
+      Math.abs(point.position.x - cx) / halfX, Math.abs(point.position.z - cz) / halfZ);
+    let central = 0;
+    for (let i = 1; i < points.length; i++) if (depth(points[i]) < .5) central += points[i].s - points[i - 1].s;
+    expect(points.some(p => depth(p) < .24), seed).toBe(true);
+    expect(central / network.base.length, seed).toBeGreaterThan(.13);
+  }
+}, 25_000);

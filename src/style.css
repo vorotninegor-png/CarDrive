@@ -101,7 +101,7 @@ dialog::backdrop { background: #050d18ad; }
 #generator-styles input { width: auto; flex: none; }
 .part-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 .part-actions button { margin-bottom: .25rem; font-size: .79rem; }
-.generation-parts .parts-hint { margin: .15rem 0 .55rem; font-size: .75rem; }
+#piece-count-hint, .generation-parts .parts-hint { margin: .15rem 0 .55rem; font-size: .75rem; }
 #hold-force { --value: #83dd9a; }
 #push-force { --value: #ff8c73; }
 .meter .force-heading { margin-top: 4px; padding-top: 4px; border-top: 1px solid #3b566c; font-weight: 650; }
