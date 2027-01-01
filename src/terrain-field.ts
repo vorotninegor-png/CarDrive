@@ -14,7 +14,7 @@ export type Lake = { x: number; z: number; radiusX: number; radiusZ: number; lev
 export type Ocean = { coast: { x: number; z: number }[]; level: number };
 export type TerrainInput = { samples: Float32Array; seed: string; terrain: number; theme: Theme; board: [number, number]; floor: number };
 export type TerrainData = { height: Float32Array; roadDistance: Float32Array; river: WaterPoint[]; stream?: WaterPoint[]; lake?: Lake; dryRiver?: WaterPoint[]; ocean?: Ocean; frost?: boolean; left: number; near: number; snowline: number };
-export const grounded = new Set<Kind>(['tunnel','tunnelMountain','tunnelRock','tunnelWinding','tunnelRise','tunnelFall','tunnelTurn','tunnelSplit','start','short','straight','long','turn','bank','hairpin','flat45','flat90','flat135','flat180',
+export const grounded = new Set<Kind>(['start','short','straight','long','turn','bank','hairpin','flat45','flat90','flat135','flat180',
   'bank45','bank90','bank135','bank180','climb','descent','steepClimb','steepDescent','riseTurn','fallTurn','levelLink','boost','shuffle','wave','chicane']);
 const wetlands = new Set<Theme>(['alpine', 'snow', 'forest', 'conifer', 'canyon', 'coast', 'plains', 'tropical']);
 

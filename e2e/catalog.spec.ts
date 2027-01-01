@@ -14,7 +14,7 @@ test('renders the default circuit and checks the 3D editor for the complete cata
   const editor = page.locator('#editor');
   const modules = await editor.locator('#palette button').evaluateAll(buttons => buttons.map(button =>
     (button as HTMLButtonElement).dataset.piece!));
-  expect(modules).toHaveLength(47);
+  expect(modules).toHaveLength(39);
   for (const kind of modules) {
     await editor.getByRole('button', { name: 'Новая трасса' }).click();
     await page.locator('#editor-lanes').selectOption('4');

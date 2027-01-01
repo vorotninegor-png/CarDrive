@@ -1,4 +1,3 @@
-import { tunnelSpans } from './tunnels';
 import { CubicBezierCurve3, Vector3 } from 'three';
 import { elevationModules, isElevationModule, isTurnModule, turnModules } from './track-shapes';
 import { compile, MAX_PIECES, defaultPiece, type Kind, type Piece } from './track';
@@ -7,9 +6,8 @@ export const SOCKET_UNIT = 2;
 export const CORNER_CUT = 14;
 export const turnKinds = ['turn', 'bank'] as const;
 export const straightUnits: Partial<Record<Kind, number>> = {
-  ...tunnelSpans,
   short: 1, straight: 8, long: 56, start: 8, shuffle: 56, bridge: 42, tunnel: 8, boost: 8,
-  wave: 24, chicane: 48, jump: 40, loop: 56, asyncLoop: 56, doubleLoop: 80, splitDoubleLoop: 80, barrel: 56, vertical: 24, spiral: 82, swapJump: 52, wovenLoop: 108, taperLoop: 92, mergeTaper: 122,
+  wave: 24, chicane: 48, jump: 40, loop: 56, asyncLoop: 56, doubleLoop: 80, barrel: 56, vertical: 24, spiral: 82, swapJump: 52, wovenLoop: 108, taperLoop: 92, mergeTaper: 122,
 };
 
 type Arc = [Vector3, Vector3, Vector3, Vector3];
@@ -61,7 +59,6 @@ export function stockPiece(kind: Kind, direction = 1): Piece {
   }
   if (isTurnModule(kind)) return { ...base, length: 40 + 28 * turnModules[kind] * Math.PI / 180,
     radius: 28, angle: Math.sign(direction || 1) * turnModules[kind] };
-  if (kind === 'tunnelTurn') return { ...base, length: 40 + 28 * Math.PI / 4, angle: 45 * Math.sign(direction || 1) };
   if (kind === 'mergeTaper') return { ...base, length: 244 };
   if (kind === 'mergeTaperTurn' || kind === 'doubleLoopExit') return { ...base, length: 196, angle: 90 * Math.sign(direction || 1) };
   if (kind === 'wovenLoop') return { ...base, length: 216 };

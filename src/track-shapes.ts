@@ -1,5 +1,4 @@
 import { CatmullRomCurve3, Vector3 } from 'three';
-import { isTunnel } from './tunnels';
 import type { Kind, Piece } from './track';
 
 export const turnModules = {
@@ -115,18 +114,17 @@ function samplePath(steps: number, position: (u: number) => Vector3, normal: (u:
 }
 
 function nestedLoop(length: number) {
-  const outer = 23, inner = 12, axis = length * .35;
-  const offset = 32;
+  const outer = 18, inner = 10, axis = length * .35;
   const path = (t: number) => {
     if (t <= .15) return new Vector3(0, 0, axis * t / .15);
     if (t >= .85) {
       const exit = (t - .85) / .15;
-      return new Vector3(offset * (1 - smooth(exit)), (outer - inner) * (1 - smooth(exit)), axis + (length - axis) * exit);
+      return new Vector3(32 * (1 - smooth(exit)), (outer - inner) * (1 - smooth(exit)), axis + (length - axis) * exit);
     }
     const progress = (t - .15) / .70;
     const a = TAU * 2 * progress;
     const r = outer + (inner - outer) * smooth(Math.max(0, Math.min(1, (progress - .29) / .42)));
-    return new Vector3(offset * smooth(progress), outer - r * Math.cos(a), axis + r * Math.sin(a));
+    return new Vector3(32 * smooth(progress), outer - r * Math.cos(a), axis + r * Math.sin(a));
   };
   return samplePath(500, path, t => {
     const a = TAU * 2 * Math.max(0, Math.min(1, (t - .15) / .70));
@@ -182,28 +180,11 @@ function taper(outlet: number): Sample[] {
   return [...coil(760), ...exit.slice(1)];
 }
 
-export function loopRail(piece: Piece, t: number) {
-  switch (piece.kind) {
-    case 'loop': return !piece.localControls || t >= .18 && t <= .73;
-    case 'splitDoubleLoop':
-    case 'doubleLoop': return t >= .15 && t <= .85;
-    case 'doubleLoopExit': return t >= 115 / nestedExitSteps && t <= 765 / nestedExitSteps;
-    case 'taperLoop': return t >= .07 * 760 / 970 && t <= 760 / 970;
-    case 'mergeTaper':
-    case 'mergeTaperTurn': {
-      const entry = piece.kind === 'mergeTaperTurn' ? spiralTurnSteps : 0;
-      const total = entry + coilOuterSamples + coilApproachSamples + coilBarrelSamples + coilExitSamples;
-      return t >= (entry + .07 * coilOuterSamples) / total && t <= (entry + coilOuterSamples) / total;
-    }
-    default: return false;
-  }
-}
-
 export function mergeWidth(t: number, turned: boolean) {
   const entrySamples = turned ? spiralTurnSteps : 0;
   const sample = t * (entrySamples + coilOuterSamples + coilApproachSamples + coilBarrelSamples + coilExitSamples) - entrySamples;
-  const merge = smooth(Math.max(0, Math.min(1, (sample - coilOuterSamples - 33) / 94)));
-  const split = smooth(Math.max(0, Math.min(1, (sample - coilOuterSamples - coilApproachSamples - coilBarrelSamples - 18) / 83)));
+  const merge = smooth(Math.max(0, Math.min(1, (sample - coilOuterSamples - 25) / 135)));
+  const split = smooth(Math.max(0, Math.min(1, (sample - coilOuterSamples - coilApproachSamples - coilBarrelSamples - 12) / 100)));
   return merge * (1 - split);
 }
 
@@ -241,7 +222,6 @@ function turningSpiral(piece: Piece, width: number) {
   }))];
 }
 
-const nestedExitSteps = 115 + 650 + 154 + Math.ceil((134 + 70 * Math.PI / 2) / .38);
 function nestedExit(piece: Piece, width: number) {
   const axis = 41, outer = 22, inner = 12, spacing = 11;
   const sign = Math.sign(piece.angle) || 1;
@@ -255,24 +235,15 @@ function nestedExit(piece: Piece, width: number) {
   const outlet = samplePath(154, t =>
     new Vector3(sign * spacing * 2, (outer - inner) * (1 - smooth(t)), axis + 95 * t), () => new Vector3(0, 1, 0));
   const nose = outlet[outlet.length - 1].position;
-  const corner = turn({ ...piece, kind: 'bank90', radius: 70, bank: 80 }, width, 67);
+  const corner = turn({ ...piece, kind: 'bank90', radius: 70, bank: 60 }, width, 67);
   corner.forEach(point => point.position.add(nose));
   return [...lead, ...loops.slice(1), ...outlet.slice(1), ...corner.slice(1)];
 }
 export function moduleShape(piece: Piece, width: number): Sample[] | undefined {
   if (isTurnModule(piece.kind)) return turn(piece, width);
-  if (piece.stock && piece.kind === 'tunnelTurn') return turn({ ...piece, kind: 'flat45' }, width);
-  if (piece.stock && isTunnel(piece.kind) && piece.kind !== 'tunnel') {
-    return samplePath(Math.ceil(piece.length / .38), t => {
-      const bell = Math.sin(Math.PI * t) ** 4;
-      const x = piece.kind === 'tunnelWinding' ? 5 * Math.sin(2 * Math.PI * t) * bell : 0;
-      const rise = piece.kind === 'tunnelRise' ? 1 : piece.kind === 'tunnelFall' ? -1 : 0;
-      return new Vector3(x, rise * 11 * (t - .5) * bell, t * piece.length);
-    }, () => new Vector3(0, 1, 0));
-  }
   if (piece.stock && isElevationModule(piece.kind)) return elevation(piece, width);
   if (piece.kind === 'verticalHairpin') return verticalHairpin(Math.sign(piece.angle) || 1);
-  if (piece.kind === 'doubleLoop' || piece.kind === 'splitDoubleLoop') return nestedLoop(piece.length);
+  if (piece.kind === 'doubleLoop') return nestedLoop(piece.length);
   if (piece.kind === 'taperLoop') return taper(piece.length);
   if (piece.kind === 'mergeTaper') return mergeTaper(piece.length);
   if (piece.kind === 'mergeTaperTurn') return turningSpiral(piece, width);

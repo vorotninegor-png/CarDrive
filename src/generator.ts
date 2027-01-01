@@ -25,8 +25,8 @@ const routeSide = (count: number, legacy: boolean) => legacy ? COMPACT_SIDE
   : Math.min(MAX_SIDE, Math.max(COMPACT_SIDE, Math.round(count * .28)));
 const CUTS = CORNER_CUT * 2;
 const grades: Partial<Record<Kind, number>> = {
-  bridge: 2, tunnel: 2, tunnelRock: 2, tunnelMountain: 3, tunnelWinding: 4, tunnelRise: 4, tunnelFall: 4, tunnelSplit: 6, boost: 3, wave: 3, chicane: 4, vertical: 4, jump: 5,
-  spiral: 5, loop: 6, asyncLoop: 7, doubleLoop: 8, splitDoubleLoop: 9, barrel: 8, taperLoop: 9, mergeTaper: 10, wovenLoop: 9, swapJump: 8,
+  bridge: 2, tunnel: 2, boost: 3, wave: 3, chicane: 4, vertical: 4, jump: 5,
+  spiral: 5, loop: 6, asyncLoop: 7, doubleLoop: 8, barrel: 8, taperLoop: 9, mergeTaper: 10, wovenLoop: 9, swapJump: 8,
 };
 
 export function trackSeed(value: string) {
@@ -486,7 +486,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
   if (unsafe.length) throw new Error('При текущем сцеплении или ширине не подходят детали: ' + unsafe.map(kind => kinds[kind]).join(', ') + '.');
   const mountainRoad = !legacyShuffle && Boolean(landscape?.natural || world?.theme && ['alpine', 'snow', 'canyon', 'forest', 'conifer', 'tropical', 'coast', 'plains'].includes(world.theme));
   const closedCircuit = !legacyShuffle && (profile === 'circuit' || profile === 'auto' && mountainRoad);
-  const roadParts = new Set<Kind>(['short', 'straight', 'long', 'bridge', 'tunnel', 'tunnelRock', 'tunnelMountain', 'tunnelWinding', 'tunnelRise', 'tunnelFall', 'tunnelSplit', 'chicane']);
+  const roadParts = new Set<Kind>(['short', 'straight', 'long', 'bridge', 'tunnel', 'chicane']);
   const choices = safe.filter(kind => (grades[kind] ?? 1) <= level && kind !== 'wovenLoop' && kind !== 'swapJump'
     && (!closedCircuit || roadParts.has(kind) || required.has(kind)));
   const quantum = safe.map(k => straightUnits[k]!).reduce(gcd);
@@ -510,11 +510,11 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     || world.theme === 'random' && worldRandom!() < .60);
   const expandedSide = routeSide(count, legacyShuffle);
   const expandedAttempts = expandedSide > COMPACT_SIDE && attempts === 30 ? 3 : 0;
-  const preferInfield = !legacyShuffle && level >= 3 && count >= 100 && attempts === 30;
+  const preferInfield = !legacyShuffle && level >= 3 && count >= 180 && attempts === 30;
   const diagonalAttempts = preferInfield ? 10 : 0;
   const needsCatalog = !legacyShuffle && selection.some(kind => routeTurns.includes(kind) || isElevationModule(kind));
   const crossingAttempts = preferInfield && !needsCatalog && !required.has('hairpin') ? 12 : 0;
-  const infieldAttempts = preferInfield ? needsCatalog ? (required.size > 18 ? 76 : 32) : crossingAttempts + diagonalAttempts + 6 : 0;
+  const infieldAttempts = preferInfield ? needsCatalog ? 32 : crossingAttempts + diagonalAttempts + 6 : 0;
   const preferredAttempts = expandedAttempts + infieldAttempts;
   for (let pass = 0; pass < attempts + preferredAttempts; pass++) {
     const preferred = pass < preferredAttempts;
@@ -530,7 +530,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     if (needsCatalog) {
       if (!preferred && bestRoute) return bestRoute.route;
       if (!preferred && bestCatalog) return bestCatalog;
-      const arrangement = !checkInfield ? 0 : attempt < 28 ? 5 + attempt : attempt < 32 ? 1 + attempt % 4 : 5 + attempt % 16;
+      const arrangement = !checkInfield ? 0 : attempt < 28 ? 5 + attempt : 1 + attempt % 4;
       const pieces = catalogRoute(count, lanes, required, random, arrangement);
       if (!pieces) { if (checkInfield) continue; break; }
       const layout: Layout = { name: 'Трасса ' + count + ' × ' + level, pieces, lanes };
@@ -579,7 +579,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     if (!diagonalStart && (required.has('start') || (count >= 12 ? attempt % 7 < 5 : lanes === 1 && attempt % 3 === 0))) entry.push(stockPiece('start'));
     if (legacyShuffle && lanes > 1) entry.push(stockPiece('shuffle'));
     const entrance = entry.reduce((sum, piece) => sum + straightUnits[piece.kind]!, 0);
-    const useRectangle = !checkInfield && attempt >= 22 && attempt % 3 !== 2;
+    const useRectangle = !checkInfield && attempt >= 12 && attempt % 3 !== 2;
     const woven = !diagonalStart && (count >= 70 || required.has('hairpin') && count >= 32) && (level >= 3 || required.has('bridge'))
       && choices.includes('bridge') && (checkInfield || attempt % 7 < 5) && !useRectangle
       ? wovenFootprint(count, level, random, required.has('hairpin'), sideLimit, useDiagonalLinks) : undefined;
@@ -693,13 +693,12 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
     || !Number.isInteger(lanes) || lanes < 1 || lanes > 4) throw new RangeError('Параметры генерации вне диапазона.');
   const site = world && !legacyShuffle && world.terrain > 10 && world.theme !== 'empty' ? planWorld(world) : undefined;
   const landscape = site?.natural ? site : undefined;
-  const routeSeed = landscape && !selection.length ? (seed ^ trackSeed(landscape.theme + ':' + world!.seed)) >>> 0 : seed;
   const min = legacyShuffle ? count : Math.max(count, new Set(selection).size);
   const ceiling = count + (legacyShuffle ? 0 : CLOSURE_BUDGET);
   let attempt = 0;
   let failure = '';
   for (let size = min; size <= ceiling; size++) {
-    const candidates = planExact(size, level, lanes, magnet, routeSeed, selection, legacyShuffle, size === count || legacyShuffle ? 30 : 6, world, profile, landscape);
+    const candidates = planExact(size, level, lanes, magnet, seed, selection, legacyShuffle, size === count || legacyShuffle ? 30 : 6, world, profile, landscape);
     try {
       let candidate = candidates.next();
       while (!candidate.done) {

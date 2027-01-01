@@ -1,6 +1,6 @@
 import { CAR_HEIGHT, JUMP_RUNOUT, integrateFlight } from './jump';
 
-import { Matrix4, Quaternion, Vector3 } from 'three';
+import { Vector3 } from 'three';
 import type { RoadCollision, Hit } from './road-collision';
 import type { Course, TrackPoint } from './track';
 import { BRAKE, DRAG, motor, G, MAX_SPEED, loads, margin, riskBand, riskChances, safeInterval } from './dynamics';
@@ -65,17 +65,7 @@ export class Driver {
     return this.course.points.length ? this.course.points[pointIndex(this.course, this.distance)].lane ?? this.lapLane : this.lapLane;
   }
   private nextRail() { return typeof this.shift === 'number' ? (this.lapLane + this.shift) % this.lanes.length : this.shift[this.lapLane]; }
-  private plannedFlight?: {
-    start: TrackPoint; end: TrackPoint; first: number; last: number; time: number; duration: number;
-    trick: TrackPoint['airTrick']; takeoff: Quaternion; touchdown: Quaternion;
-  };
-  private readonly flightOrientation = new Quaternion();
-  private readonly flightSpin = new Quaternion();
-  private readonly flightBasis = new Matrix4();
-  private readonly spinAxis = new Vector3();
-  private readonly landingOffset = new Vector3();
-  private readonly landingPosition = new Vector3();
-  private landingRemaining = 0;
+  private plannedFlight?: { start: TrackPoint; end: TrackPoint; first: number; last: number; time: number };
   isPlannedJump = false;
   get jumping() { return this.airborne || this.isPlannedJump; }
   activateBoost() { this.speed = 200 / 3.6; }
@@ -87,22 +77,13 @@ export class Driver {
     this.distance = this.checkpoint;
     this.speed = this.fallTime = this.risk = this.aheadRisk = this.flightTime = 0;
     this.balance = null;
-    this.landingRemaining = 0;
     this.airborne = false;
     this.reason = '';
     this.recoveryRemaining = .48;
     this.state = 'driving';
   }
   get pose() {
-    if (this.isPlannedJump) return { position: this.airPosition, forward: this.freeHeading, up: this.freeUp };
-    if (!this.landingRemaining) return undefined;
-    const points = this.course.points;
-    const index = pointIndex(this.course, this.distance);
-    const a = points[index], b = points[index + 1] ?? a;
-    const t = Math.max(0, Math.min(1, (this.distance - a.s) / Math.max(.001, b.s - a.s)));
-    this.landingPosition.copy(a.position).lerp(b.position, t).addScaledVector(a.up, CAR_HEIGHT)
-      .addScaledVector(this.landingOffset, (this.landingRemaining / .18) ** 2);
-    return { position: this.landingPosition, forward: a.forward, up: a.up };
+    return this.isPlannedJump ? { position: this.airPosition, forward: this.freeHeading, up: this.freeUp } : undefined;
   }
 
   private launchJump(firstGap: number, dt: number) {
@@ -117,21 +98,13 @@ export class Driver {
     }
     let end = landing + 1;
     while (end + 1 < points.length && points[end + 1].piece === lip.piece && points[end + 1].t <= JUMP_RUNOUT) end++;
-    const endPoint = points[end];
+    this.plannedFlight = { start, end: points[end], first: landing, last: end, time: 0 };
     this.isPlannedJump = true;
     this.balance = null;
     this.freeHeading.copy(lip.position).sub(points[Math.max(0, firstGap - 3)].position).normalize();
     this.freeUp.copy(lip.up).addScaledVector(this.freeHeading, -lip.up.dot(this.freeHeading)).normalize();
     this.airPosition.copy(lip.position).addScaledVector(lip.up, CAR_HEIGHT);
     this.airVelocity.copy(this.freeHeading).multiplyScalar(this.speed);
-    const height = this.displacement.copy(this.airPosition).sub(start.position).dot(endPoint.up) - CAR_HEIGHT;
-    const rise = this.airVelocity.dot(endPoint.up);
-    const gravity = Math.max(.01, G * endPoint.up.y);
-    const duration = Math.max(.05, (rise + Math.sqrt(Math.max(0, rise ** 2 + 2 * gravity * height))) / gravity);
-    const takeoff = new Quaternion().setFromRotationMatrix(this.flightBasis.makeBasis(
-      this.displacement.crossVectors(this.freeUp, this.freeHeading), this.freeUp, this.freeHeading));
-    const touchdown = new Quaternion().setFromRotationMatrix(this.flightBasis.makeBasis(endPoint.right, endPoint.up, endPoint.forward));
-    this.plannedFlight = { start, end: endPoint, first: landing, last: end, time: 0, duration, trick: lip.airTrick, takeoff, touchdown };
     this.distance = lip.s;
     this.stepJump(dt);
   }
@@ -141,13 +114,6 @@ export class Driver {
     const { start, end } = flight;
     const next = integrateFlight(this.airPosition, this.airVelocity, dt, this.target);
     flight.time += dt;
-    const phase = Math.min(1, flight.time / flight.duration);
-    const angle = 2 * Math.PI * phase * phase * (3 - 2 * phase) * (flight.trick?.sign ?? 0);
-    this.spinAxis.set(flight.trick?.axis === 'pitch' ? 1 : 0, 0, flight.trick?.axis === 'roll' ? 1 : 0);
-    this.flightOrientation.copy(flight.takeoff).slerp(flight.touchdown, phase);
-    if (flight.trick) this.flightOrientation.multiply(this.flightSpin.setFromAxisAngle(this.spinAxis, angle));
-    this.freeHeading.set(0, 0, 1).applyQuaternion(this.flightOrientation);
-    this.freeUp.set(0, 1, 0).applyQuaternion(this.flightOrientation);
     const axis = end.forward;
     const up = end.up;
     const above = this.displacement.copy(this.airPosition).sub(start.position).dot(up) - CAR_HEIGHT;
@@ -168,9 +134,6 @@ export class Driver {
       const span = end.s - start.s;
       if (along >= 0 && along <= span && Math.abs(touchdown.dot(end.right)) < .69) {
         this.distance = start.s + along;
-        this.landingOffset.copy(this.airPosition).lerp(next, fraction).sub(start.position)
-          .addScaledVector(axis, -along).addScaledVector(up, -CAR_HEIGHT);
-        this.landingRemaining = .18;
         this.speed = Math.max(0, this.airVelocity.dot(axis));
         this.isPlannedJump = false;
         this.plannedFlight = undefined;
@@ -206,12 +169,10 @@ export class Driver {
     }
     this.airborne = this.isPlannedJump = false;
     this.plannedFlight = undefined;
-    this.landingRemaining = 0;
   }
 
   step(input: Controls, dt: number) {
     this.braking = this.state === 'driving' && input.brake;
-    this.landingRemaining = Math.max(0, this.landingRemaining - dt);
     if (this.state === 'crashed') {
       this.lapTime += dt;
       this.elapsed += dt;
