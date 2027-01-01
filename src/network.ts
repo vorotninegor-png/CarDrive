@@ -1,4 +1,4 @@
-import { JUMP_LANDING, jumpProfile } from './jump';
+import { JUMP_LANDING, JUMP_LIP, jumpProfile } from './jump';
 import { mergeWidth } from './track-shapes';
 
 import { Vector3 } from 'three';
@@ -90,11 +90,12 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
       if (mergeZone) lateral *= 1 - merge;
       if (!legacyShuffle && kind === 'swapJump') {
         const exit = switchLane(point.piece, lane);
-        const shape = jumpProfile(point.t, layout.pieces[point.piece].length, lane, lateral, laneOffset(exit, count),
+        const shape = jumpProfile(point.t, layout.pieces[point.piece].length, lane, count, lateral,
           layout.pieces[point.piece].jumpAngles);
         lateral = shape.lateral;
         position.addScaledVector(point.up, shape.height);
-        if (point.t >= JUMP_LANDING) nextLane = exit;
+        if (point.t >= (JUMP_LIP + JUMP_LANDING) / 2) nextLane = exit;
+        up.applyAxisAngle(point.forward, shape.roll);
       }
 
       if (kind === 'asyncLoop' || !legacyShuffle && kind === 'wovenLoop' || (layout.pieces[point.piece].localControls && (kind === 'loop' || legacyShuffle && kind === 'doubleLoop'))) {
@@ -145,7 +146,8 @@ export function compileLayout(layout: Layout, inspect = true, legacyShuffle = fa
     });
     for (let i = 1; i < points.length - 1; i++) {
       const p = points[i], a = points[i - 1], b = points[i + 1];
-      p.forward.copy(b.position).sub(a.position).normalize();
+      p.forward.copy(b.gap && !p.gap ? p.position : b.position)
+        .sub(a.gap && !p.gap ? p.position : a.position).normalize();
       p.up.addScaledVector(p.forward, -p.up.dot(p.forward)).normalize();
       p.right.crossVectors(p.up, p.forward).normalize();
     }

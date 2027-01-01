@@ -1,6 +1,6 @@
 
 import { CubicBezierCurve3, MathUtils, Matrix4, Quaternion, Vector3 } from 'three';
-import { JUMP_LANDING, JUMP_LIP, type JumpAngles } from './jump';
+import { JUMP_LENGTH, JUMP_LANDING, JUMP_LIP, type JumpAngles } from './jump';
 import type { WorldSettings, Decoration } from './world-layout';
 import { elevationModules, isTurnModule, moduleShape, turnModules } from './track-shapes';
 
@@ -43,13 +43,13 @@ export const generatorPalette: Kind[] = [...palette.filter(kind => kind !== 'tur
 export const editorPalette = generatorPalette;
 export const defaultPiece = (kind: Kind): Piece => ({
   kind,
-  length: ({ short: 5, straight: 10, long: 24, jump: 24, bridge: 38, spiral: 39, shuffle: 54,
+  length: ({ swapJump: JUMP_LENGTH, short: 5, straight: 10, long: 24, jump: 24, bridge: 38, spiral: 39, shuffle: 54,
     chicane: 30, barrel: 32, hairpin: 31.42, vertical: 12.57, doubleLoop: 29, asyncLoop: 62, tunnel: 19 } as Partial<Record<Kind, number>>)[kind] ?? 12,
   angle: kind === 'turn' || kind === 'bank' || kind === 'chicane' ? 30 : kind === 'spiral' ? 165 : kind === 'hairpin' ? 180 : 0, rotation: 0,
 });
 type Frame = { position: Vector3; forward: Vector3; up: Vector3 };
 type Raw = Frame & { piece: number; t: number };
-export type TrackPoint = Raw & { s: number; right: Vector3; curvature: Vector3; airborne: boolean; boost?: number; lane?: number; guided?: boolean; gap?: boolean; merged?: boolean; mergeZone?: boolean };
+export type TrackPoint = Raw & { s: number; right: Vector3; curvature: Vector3; airborne: boolean; boost?: number; lane?: number; guided?: boolean; gap?: boolean; stunt?: boolean; merged?: boolean; mergeZone?: boolean };
 export interface Course {
   points: TrackPoint[];
   length: number;
@@ -166,7 +166,7 @@ function evaluate(piece: Piece, frame: Frame, index: number, width: number, lega
   const flat = ['straight', 'start', 'short', 'long', 'tunnel', 'boost'].includes(piece.kind)
     && (!piece.controls || (piece.localControls && piece.controls.every(p => Math.abs(p[0]) + Math.abs(p[1]) < .0001)));
   const geometricLength = Math.max(piece.length, (piece.radius ?? 0) * Math.abs(piece.angle * Math.PI / 180));
-  const steps = flat ? Math.max(4, Math.ceil(geometricLength / 1.43))
+  const steps = piece.kind === 'swapJump' ? Math.max(200, 100 * Math.ceil(geometricLength / 50)) : flat ? Math.max(4, Math.ceil(geometricLength / 1.43))
     : Math.max(piece.kind === 'doubleLoop' ? 176 : ['loop', 'asyncLoop', 'shuffle'].includes(piece.kind) ? 100 : 14,
       Math.ceil(geometricLength / .55), Math.ceil(Math.abs(piece.angle) / 2.2));
   const guide = piece.controls && [4, 6].includes(piece.controls.length) ? piece.controls.map(p => new Vector3(...p)) : null;
@@ -299,7 +299,8 @@ export function compile(pieces: Piece[], inspect = true, width = 1, legacy = fal
     const curvature = after.forward.clone().sub(before.forward).divideScalar(span);
     return { ...point, s: length, curvature, right: new Vector3().crossVectors(point.up, point.forward).normalize(),
       boost: legacy && pieces[point.piece].kind === 'boost' ? 4.5 * Math.sin(Math.PI * point.t) ** 2 : 0,
-      gap: !legacy && pieces[point.piece].kind === 'swapJump' && point.t >= JUMP_LIP && point.t < JUMP_LANDING,
+      stunt: !legacy && pieces[point.piece].kind === 'swapJump',
+      gap: !legacy && pieces[point.piece].kind === 'swapJump' && point.t > JUMP_LIP && point.t < JUMP_LANDING,
       guided: !legacy && ['loop', 'asyncLoop', 'doubleLoop', 'taperLoop', 'swapJump', 'wovenLoop', 'mergeTaper'].includes(pieces[point.piece].kind)
         || !legacy && (pieces[point.piece].kind === 'mergeTaperTurn' && point.t > .354
           || pieces[point.piece].kind === 'doubleLoopExit' && point.t < .63),

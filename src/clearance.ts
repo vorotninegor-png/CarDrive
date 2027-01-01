@@ -35,6 +35,23 @@ function overlap(a: Span, b: Span) {
 export function conflicts(courses: Course[], shift: number | readonly number[], closed: boolean, pieces: Piece[] = [], flatShuffle = false) {
   const grid = new Map<number, Span[]>();
   const problems = new Set<number>();
+  // A full-width stunt is a single structure. Reserve the entire footprint,
+  // including the space above/below the flight envelope and between rails.
+  const base = courses[0];
+  for (const [part, piece] of pieces.entries()) {
+    if (piece.kind !== 'swapJump' || !base?.points[base.offsets[part]]?.stunt) continue;
+    const origin = base.points[base.offsets[part]];
+    const delta = new Vector3();
+    const halfWidth = 5 + (courses.length - 1) * 4.5;
+    for (const route of courses) for (const point of route.points) {
+      if (point.piece === part) continue;
+      delta.copy(point.position).sub(origin.position);
+      const along = delta.dot(origin.forward);
+      if (along < 4 || along > piece.length - 4 || Math.abs(delta.dot(origin.right)) > halfWidth) continue;
+      problems.add(part);
+      problems.add(point.piece);
+    }
+  }
   const key = (x: number, y: number, z: number) => (x * 65536 + z) * 8192 + y;
   const next = (rail: number) => typeof shift === 'number' ? (rail + shift) % courses.length : shift[rail];
   function neighbours(a: Span, b: Span) {

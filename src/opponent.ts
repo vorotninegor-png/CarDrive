@@ -1,3 +1,4 @@
+import { JUMP_LIP, MIN_LAUNCH } from './jump';
 import { Driver, pointIndex } from './driver';
 import { BRAKE, G, MAX_SPEED, safeInterval } from './dynamics';
 import type { Course } from './track';
@@ -158,7 +159,8 @@ export function botController(plans: Plans, difficulty: BotDifficulty, index: nu
     const tempo = pace + style.pace + competition * .032 + (random() - .5) * .032 - prior * .10;
     const intended = predicted * (tempo + (mistake > 0 ? deviation : 0));
     const careful = here?.landing || ahead?.landing ? Math.min(6, intended) : intended;
-    const target = clamp(careful, Math.min(1.1, predicted), MAX_SPEED);
+    const runUp = point.stunt && point.t <= JUMP_LIP;
+    const target = clamp(runUp ? Math.max(MIN_LAUNCH + 4, careful) : careful, Math.min(1.1, predicted), MAX_SPEED);
     controls = { gas: driver.speed < target - .24, brake: driver.speed > target + .38 };
     return controls;
   };

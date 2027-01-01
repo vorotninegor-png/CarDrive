@@ -8,7 +8,7 @@
 </head>
 <body>
   <main id="scene"></main>
-  <header id="top"><div><button id="back" type="button" hidden>← Назад</button><button id="home" type="button" aria-label="Главное меню">Car<span>Drive</span></button></div><div><span id="course-tag"></span><button id="camera">Свободная камера</button><button id="fullscreen" type="button" aria-label="На весь экран" title="На весь экран" aria-pressed="false" hidden>⛶</button></div></header>
+  <header id="top"><div><button id="back" type="button" hidden>← Назад</button><button id="home" type="button" aria-label="Главное меню">Car<span>Drive</span></button></div><div><span id="course-tag"></span><button id="pause" type="button" aria-label="Пауза" title="Пауза (P)" hidden>Ⅱ<span> Пауза</span></button><button id="camera">Свободная камера</button><button id="fullscreen" type="button" aria-label="На весь экран" title="На весь экран" aria-pressed="false" hidden>⛶</button></div></header>
   <section id="menu" class="panel" aria-label="Главное меню">
     <div class="eyebrow">Гонки по направляющим</div>
     <h1>Car<span>Drive</span></h1>
@@ -319,6 +319,11 @@
     </div>
     <div class="pedals" role="group" aria-label="Педали"><button type="button" id="brake">Тормоз</button><button type="button" class="primary" id="gas">Газ</button></div>
   </section>
+  <dialog id="pause-dialog" aria-labelledby="pause-title">
+    <h2 id="pause-title">Гонка на паузе</h2>
+    <button class="primary" id="resume" autofocus>Продолжить</button>
+    <button id="pause-home">В главное меню</button>
+  </dialog>
   <dialog id="save-dialog"><form id="save-form"><h2>Сохранить трассу</h2><label>Название <input id="save-name" maxlength="80" required></label><div class="actions"><button class="primary">Сохранить</button><button id="cancel-save" type="button">Отмена</button></div></form></dialog>
   <p id="error" class="panel" role="alert" hidden></p>
   <script>

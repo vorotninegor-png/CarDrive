@@ -1,3 +1,4 @@
+import { JUMP_LIP } from './jump';
 import { biomes, biomeIds, natureDefaults, natureSliders } from './biomes';
 
 import { worldAudio } from './world-audio';
@@ -43,6 +44,7 @@ const timeText = (ms: number) => {
 
 function start() {
   const graphics = view(find('scene'));
+  const pause = find<HTMLDialogElement>('pause-dialog');
   const fullscreen = button('fullscreen');
   const keys = new Set<string>();
   const pedals = { gas: false, brake: false };
@@ -307,6 +309,8 @@ function start() {
       graphics.replace(course, layout);
     }
     screen = next;
+    if (pause.open) pause.close();
+    button('pause').hidden = !(next === 'local-race' || next === 'race' && !lanActive);
     if (next !== 'race') { graphics.showBoosts(); graphics.startSignal(); }
     button('restart').textContent = lanActive ? 'В комнату' : 'Перезапуск';
     fullscreen.hidden = (next !== 'race' && next !== 'local-race') || !document.fullscreenEnabled;
@@ -357,7 +361,7 @@ function start() {
     rise.value = piece?.rise?.toFixed(1) ?? '';
     bank.value = piece?.bank?.toFixed(1) ?? '';
     editorLength.min = piece?.spline ? '1' : '3';
-    editorLength.max = piece?.spline ? '12000' : '120';
+    editorLength.max = piece?.kind === 'swapJump' ? '4000' : piece?.spline ? '12000' : '120';
     editorLength.value = piece ? String(Number(piece.length.toFixed(1))) : '';
     editorAngle.value = piece ? String(Number(piece.angle.toFixed(1))) : '';
     button('rotate').disabled = !piece || ['join', 'shuffle', 'start'].includes(piece.kind);
@@ -549,8 +553,9 @@ function start() {
     ink.lineWidth = 3;
     ink.lineCap = 'round';
     ink.beginPath();
-    for (const point of sketch) {
+    for (const [index, point] of sketch.entries()) {
       const [x, y] = plot(point);
+      if (plans.at(-1)!.points[index].gap) { ink.moveTo(x, y); continue; }
       ink.lineTo(x, y);
     }
     ink.stroke();
@@ -1047,13 +1052,13 @@ function start() {
     else ambient.set(layout.world, false);
   };
   function resumeAmbient() {
-    if (screen !== 'race' || lanActive || !effectsToggle.checked || !audioToggle.checked) return;
-    void ambient.unlock().then(() => ambient.set(layout.world, screen === 'race' && !document.hidden)).catch(() => undefined);
+    if (pause.open || screen !== 'race' || lanActive || !effectsToggle.checked || !audioToggle.checked) return;
+    void ambient.unlock().then(() => ambient.set(layout.world, screen === 'race' && !pause.open && !document.hidden)).catch(() => undefined);
   }
   window.addEventListener('pointerdown', resumeAmbient);
   window.addEventListener('keydown', resumeAmbient);
   document.addEventListener('visibilitychange', () => {
-    ambient.set(layout.world, !document.hidden && screen === 'race' && !lanActive && effectsToggle.checked && audioToggle.checked);
+    ambient.set(layout.world, !document.hidden && !pause.open && screen === 'race' && !lanActive && effectsToggle.checked && audioToggle.checked);
   });
   const quality = find<HTMLSelectElement>('quality');
   const resolution = find<HTMLSelectElement>('resolution');
@@ -1093,7 +1098,30 @@ function start() {
     pedal.onblur = () => { pedalKeys.delete(key); syncPedal(key); };
   }
   const driveKeys = ['KeyW', 'KeyS', 'ArrowUp', 'ArrowDown', 'Space'];
+  function togglePause() {
+    if (button('pause').hidden) return;
+    clearControls();
+    local.clear();
+    if (pause.open) {
+      pause.close();
+      button('pause').blur();
+      clock = performance.now();
+      resumeAmbient();
+    } else {
+      ambient.set(layout.world, false);
+      pause.showModal();
+    }
+  }
+  button('pause').onclick = button('resume').onclick = togglePause;
+  button('pause-home').onclick = () => button('home').click();
+  pause.oncancel = event => { event.preventDefault(); togglePause(); };
   window.addEventListener('keydown', event => {
+    if (pause.open && event.code !== 'KeyP') return;
+    if (event.code === 'KeyP' && !button('pause').hidden) {
+      event.preventDefault();
+      if (!event.repeat) togglePause();
+      return;
+    }
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || dialog.open) return;
     if (screen === 'race' && driveKeys.includes(event.code)) {
       event.preventDefault();
@@ -1116,7 +1144,7 @@ function start() {
     start: track => { localLayout = track; if (screen !== 'local-race') open('local-race'); else redrawLabels(); },
     setup: () => { if (navigation.at(-1) === 'local-setup') navigation.pop(); open('local-setup', true); },
     home: () => { navigation.length = 0; open('menu', true); },
-    active: () => screen === 'local-setup' ? 'setup' : screen === 'local-race' ? 'race' : undefined,
+    active: () => pause.open ? undefined : screen === 'local-setup' ? 'setup' : screen === 'local-race' ? 'race' : undefined,
   });
 
   const risk = find<HTMLProgressElement>('risk');
@@ -1182,6 +1210,7 @@ function start() {
       : countdown ? String(countdown) : online && online.place !== null ? 'Финиш · место ' + online.place
       : !online && starting && !launched ? (startTime < 1 ? 'Красный' : 'Жёлтый')
       : !online && launched && startTime < 2.2 ? 'Старт!'
+      : driver.state === 'driving' && point?.stunt && !driver.jumping && point.t < JUMP_LIP ? 'Трамплин · на отрыве от 100 км/ч'
       : driver.state === 'ready' ? (matchMedia('(pointer: coarse)').matches ? 'Удерживайте «Газ», чтобы начать' : 'W или ↑, чтобы начать') :
       driver.state === 'crashed' ? driver.reason + ' · R — вернуться на трассу' :
       driver.state === 'finished' ? (ahead ? 'Финиш · место ' + (ahead + 1) : rivals.length ? 'Победа!' : 'Заезд завершён') : '';
@@ -1190,6 +1219,10 @@ function start() {
   function animate(now: number) {
     const dt = Math.min(.075, Math.max(0, (now - clock) / 1000));
     clock = now;
+    if (pause.open) {
+      requestAnimationFrame(animate);
+      return;
+    }
     if (!document.hidden && screen === 'local-race') {
       local.frame(dt);
       requestAnimationFrame(animate);

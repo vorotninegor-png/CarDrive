@@ -59,16 +59,24 @@ const cell = 12;
 const key = (x: number, z: number) => Math.floor(x / cell) + ':' + Math.floor(z / cell);
 export function clearance(network: Network) {
   const occupied = new Map<string, { x: number; z: number }[]>();
+  function add(x: number, z: number) {
+    const id = key(x, z);
+    const points = occupied.get(id) ?? [];
+    if (!points.length) occupied.set(id, points);
+    points.push({ x, z });
+  }
   for (const route of network.courses) {
     let last = -Infinity;
-    for (const point of route.points) {
+    for (const [index,point] of route.points.entries()) {
       if (point.s - last < 1.7) continue;
       last = point.s;
       const { x, z } = point.position;
-      const id = key(x, z);
-      const points = occupied.get(id) ?? [];
-      if (!points.length) occupied.set(id, points);
-      points.push({ x, z });
+      const width = point.stunt ? 4 * (network.count - 1) + 2 : 0;
+      add(x,z);
+      if (width && route === network.courses[0]) {
+        const frame = network.base.points[index];
+        for (let d=-width;d<=width;d+=2) add(frame.position.x+d*frame.right.x,frame.position.z+d*frame.right.z);
+      }
     }
   }
   return (object: Decoration) => {

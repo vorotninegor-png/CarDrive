@@ -12,6 +12,10 @@ test('holds and releases the pedals on a phone in portrait and landscape', async
   const hud = page.locator('.drive-hud');
   const speed = page.locator('#speed');
   await expect(page.locator('#race-banner')).toContainText('Удерживайте');
+  await page.locator('#pause').tap();
+  await expect(page.locator('#pause-dialog')).toBeVisible();
+  await page.locator('#resume').tap();
+  await expect(page.locator('#pause-dialog')).not.toBeVisible();
   const map = page.locator('#race-map');
   await expect(map).toBeVisible();
   const route = page.locator('#race-map-route');

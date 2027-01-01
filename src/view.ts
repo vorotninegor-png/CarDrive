@@ -1,3 +1,4 @@
+import { shoulder } from './jump';
 import { biomes } from './biomes';
 
 import {
@@ -253,7 +254,9 @@ export function view(host: HTMLElement) {
   function chunkModel(chunk: Chunk, detailed: boolean) {
     const group = new Group();
 
-    const stride = detailed ? 1 : 2;
+    const hasRamp = course.points.slice(chunk.from, chunk.to + 1).some(p => p.stunt);
+    const stride = detailed || hasRamp ? 1 : 2;
+    const pickPieces: number[] = [];
     const segments = Math.ceil((chunk.to - chunk.from) / stride);
     const tieStride = detailed ? 5 : 1;
     const ties = new InstancedMesh(deck, sleepers, detailed ? Math.ceil(segments / tieStride) * network.count : 0);
@@ -278,6 +281,56 @@ export function view(host: HTMLElement) {
       }
       target.indices.push(first, first + 2, first + 1, first + 1, first + 2, first + 3);
     }
+    // Fill each interval between the two lane shoulders with a cubic
+    // cross-section tangent to both banks. Keep the rail beds planar.
+    function apron(index: number) {
+      const row = network.courses.map(route => route.points[index]).sort((a,b) => a.lane! - b.lane!);
+      const vertices: Vector3[] = [];
+      const edge = (p: TrackPoint, sign: number) => {
+        const outside = p.lane === (sign < 0 ? 0 : network.count - 1);
+        return p.position.clone().addScaledVector(p.up, -.014)
+          .addScaledVector(p.right, sign * (ROAD_HALF_WIDTH + (outside && p.stunt ? shoulder(p.t) : 0)));
+      };
+      for (let j = 0; j < row.length; j++) {
+        const a = row[j], b = row[j + 1];
+        const left = edge(a, -1), right = edge(a, 1);
+        vertices.push(left, right);
+        if (!b) break;
+        const end = edge(b, -1);
+        const width = Math.max(0, end.clone().sub(right).dot(course.points[index].right));
+        for (let k = 1; k < 8; k++) {
+          const u = k / 8;
+          vertices.push(right.clone().lerp(end, u*u*(3-2*u))
+            .addScaledVector(a.right, width*u*(1-u)**2)
+            .addScaledVector(b.right, -width*u*u*(1-u)));
+        }
+      }
+      return vertices;
+    }
+    function rampSurface(index: number) {
+      const p = course.points[index];
+      const first = surfaces.positions.length / 3;
+      const a = apron(index), b = apron(index+1);
+      tint.setHex(network.problems.has(p.piece) ? 0xa5262d : naturalRoad ? 0x626461 : 0x36373a);
+      for (const [j, row] of [a,b].entries()) {
+        const frame = course.points[index+j];
+        for (const pos of row) {
+          surfaces.positions.push(pos.x, pos.y, pos.z);
+          surfaces.colors.push(tint.r,tint.g,tint.b);
+          deckUv.push(previous.copy(pos).sub(frame.position).dot(frame.right)/3.4,frame.s/3.4);
+        }
+      }
+      for (let k = 1; k < a.length; k++) {
+        const q = first + k, r = q + a.length;
+        surfaces.indices.push(q-1, r-1, q, q, r-1, r);
+        const lip = course.points[index+2]?.gap ? b : course.points[index-1]?.gap ? a : null;
+        if (lip) {
+          const v = fascia.positions.length / 3;
+          for (const pos of [lip[k-1], lip[k]]) fascia.positions.push(pos.x,pos.y,pos.z,pos.x,pos.y-DECK_DEPTH,pos.z);
+          fascia.indices.push(v,v+1,v+2,v+2,v+1,v+3);
+        }
+      }
+    }
     let instance = 0;
     for (let i = chunk.from; i < chunk.to; i += stride) {
       if (course.points[i].gap || course.points[Math.min(i + stride, chunk.to)].gap) continue;
@@ -293,6 +346,9 @@ export function view(host: HTMLElement) {
         }
         for (let n = 0; n < 5; n++) casing.indices.push(first+n, first+n+6, first+n+1, first+n+1, first+n+6, first+n+7);
       }
+      const firstFace = surfaces.indices.length / 3;
+      const ramp = course.points[i].stunt;
+      if (ramp) rampSurface(i);
       const flat = kind === 'shuffle' && network.flatShuffle;
       if (flat) {
         const a = course.points[i], b = course.points[Math.min(i + stride, chunk.to)];
@@ -316,7 +372,7 @@ export function view(host: HTMLElement) {
         const a = route.points[i];
         const b = route.points[Math.min(i + stride, chunk.to)];
         if (lane && a.merged && b.merged) continue;
-        if (!flat) {
+        if (!flat && !ramp) {
           strip(a, b, 0, ROAD_HALF_WIDTH * 2, -.014, surfaces);
           const invalid = network.problems.has(a.piece);
           tint.setHex(invalid ? 0xa5262d : naturalRoad ? 0x626461 : a.piece % 2 ? 0x313236 : 0x36373a);
@@ -338,14 +394,15 @@ export function view(host: HTMLElement) {
         if (detailed) strip(a, b, 0, .064, -.005, slot);
         for (const side of [-.09, .09]) strip(a, b, side, detailed ? .042 : .063, .003, guides);
         if (!flat) for (const side of [-1, 1]) {
-          if (!a.merged && kind !== 'shuffle' && lane !== (side < 0 ? 0 : network.count - 1)) continue;
+          if (!a.merged && kind !== 'shuffle' && (ramp ? a.lane : lane) !== (side < 0 ? 0 : network.count - 1)) continue;
           const first = fascia.positions.length / 3;
           for (const point of [a, b]) for (const height of [-DECK_DEPTH, -.02]) {
-            previous.copy(point.position).addScaledVector(point.right, side * ROAD_HALF_WIDTH).addScaledVector(point.up, height);
+            const extra = ramp && point.stunt ? shoulder(point.t) : 0;
+            previous.copy(point.position).addScaledVector(point.right, side * (ROAD_HALF_WIDTH + extra)).addScaledVector(point.up, height);
             fascia.positions.push(previous.x, previous.y, previous.z);
           }
           fascia.indices.push(first, first + 1, first + 2, first + 1, first + 3, first + 2);
-          const curved = Math.abs(a.curvature.dot(a.right)) > .006 || kind === 'bridge' || kind === 'shuffle';
+          const curved = !ramp && Math.abs(a.curvature.dot(a.right)) > .006 || kind === 'bridge' || kind === 'shuffle';
           strip(a, b, side * .815, curved ? .15 : .048, .008, edges);
           if (curved && (a.position.y > .7 || detailed && kind !== 'loop' && kind !== 'doubleLoop' && kind !== 'asyncLoop')) {
             strip(a, b, side * .854, .072, .32, guides);
@@ -377,6 +434,7 @@ export function view(host: HTMLElement) {
           ties.setMatrixAt(instance++, pivot.matrix);
         }
       }
+      for (let f = firstFace; f < surfaces.indices.length / 3; f++) pickPieces.push(course.points[i].piece);
     }
     const floor = new BufferGeometry();
     floor.setAttribute('position', new Float32BufferAttribute(surfaces.positions, 3));
@@ -392,7 +450,7 @@ export function view(host: HTMLElement) {
     road.receiveShadow = true;
     road.castShadow = detailed;
     road.customDepthMaterial = deckShadow;
-    road.userData.segment = { from: chunk.from, stride };
+    road.userData.pieces = new Uint16Array(pickPieces);
     const metal = new Mesh(strips, rail);
     metal.receiveShadow = true;
     group.add(road, metal);
@@ -575,7 +633,7 @@ export function view(host: HTMLElement) {
           vertices.push(p.position.x + .32 * p.position.y + p.right.x * half * sign,
             floor + .02, p.position.z - .19 * p.position.y + p.right.z * half * sign);
         }
-        if (offset > 0) faces.push(offset - 2, offset, offset - 1, offset - 1, offset, offset + 1);
+        if (offset > 0 && !p.gap && !course.points[index-1]?.gap) faces.push(offset - 2, offset, offset - 1, offset - 1, offset, offset + 1);
         previous = p.s;
       }
       contact.geometry.setAttribute('position', new Float32BufferAttribute(vertices, 3));
@@ -600,7 +658,12 @@ export function view(host: HTMLElement) {
     for (let from = 0; from < course.points.length - 1; from += 280) {
       const to = Math.min(from + 280, course.points.length - 1);
       const center = course.points[(from + to) >> 1].position;
-      const radius = Math.max(...course.points.slice(from, to + 1).map(p => p.position.distanceTo(center)));
+      let radius = 0;
+      for (let i = from; i <= to; i++) {
+        const p = course.points[i];
+        radius = Math.max(radius, p.position.distanceTo(center));
+        if (p.stunt) for (const route of network.courses) radius = Math.max(radius, route.points[i].position.distanceTo(center) + 2);
+      }
       const chunk = { from, to, center, radius } as Chunk;
       chunk.low = chunkModel(chunk, false);
       chunks.push(chunk);
@@ -617,7 +680,7 @@ export function view(host: HTMLElement) {
     const center = bounds.getCenter(new Vector3());
     let radius = 3;
     for (const point of points) radius = Math.max(radius, point.position.distanceTo(center));
-    if (index !== undefined) {
+    if (index !== undefined && !points.some(p=>p.stunt)) {
       selector.geometry.setFromPoints(points.map(p => p.position.clone().addScaledVector(p.up, .27)));
       selector.geometry.computeBoundingSphere();
       selector.visible = true;
@@ -739,6 +802,10 @@ export function view(host: HTMLElement) {
       model.car.visible = mode !== 'first' && !overview;
       if (mode !== 'free') {
         const first = mode === 'first';
+        if (!first && driver.jumping && p.stunt) {
+          forward.copy(course.points[i].forward);
+          up.copy(course.points[i].up);
+        }
         next.copy(model.car.position).addScaledVector(up, first ? .68 : 2.6).addScaledVector(forward, first ? .27 : -5.8);
         const mix = !tracked || first ? 1 : 1 - Math.exp(-dt * 9);
         camera.position.lerp(next, mix);
@@ -787,6 +854,10 @@ export function view(host: HTMLElement) {
         const fraction = Math.max(0, Math.min(1, (car.distance - a.s) / Math.max(.001, b.s - a.s)));
         forward.copy(car.pose?.forward ?? next.copy(a.forward).lerp(b.forward, fraction)).normalize();
         up.copy(car.pose?.up ?? next.copy(a.up).lerp(b.up, fraction)).normalize();
+        if (!first && car.jumping && a.stunt) {
+          forward.copy(course.points[n].forward);
+          up.copy(course.points[n].up);
+        }
         const snap = !splitTracked.has(index);
         next.copy(toy.car.position).addScaledVector(up, first ? .68 : 2.6).addScaledVector(forward, first ? .27 : -5.8);
         view.position.lerp(next, snap ? 1 : 1 - Math.exp(-dt * (first ? 34 : 9)));
@@ -881,8 +952,7 @@ export function view(host: HTMLElement) {
     });
     const hit = raycaster.intersectObjects(roads, false)[0];
     if (!hit || hit.faceIndex == null) return -1;
-    const { from, stride } = hit.object.userData.segment;
-    return course.points[from + Math.floor(hit.faceIndex / (2 * network.count)) * stride].piece;
+    return hit.object.userData.pieces[hit.faceIndex] ?? -1;
   }
   function preview(piece?: Piece, index = 0) {
     ghost.visible = !!piece;
@@ -894,6 +964,7 @@ export function view(host: HTMLElement) {
     const points: Vector3[] = [];
     for (const route of routes) for (let i = 1; i < route.points.length; i++) {
       const a = route.points[i - 1], b = route.points[i];
+      if (a.gap || b.gap) continue;
       points.push(a.position.clone().addScaledVector(a.up, .16).applyMatrix4(basis),
         b.position.clone().addScaledVector(b.up, .16).applyMatrix4(basis));
     }

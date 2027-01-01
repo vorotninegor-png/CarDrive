@@ -82,7 +82,39 @@ export function trackSupports(network: Network, kinds: readonly Kind[], floor: n
   let last = -Infinity;
   for (let i = 0; i + 1 < base.points.length; i++) {
     const p = base.points[i];
-    if (p.gap || p.s - last < (p.position.y > .7 ? 9 : 16) || p.up.y < .75 || !table && p.position.y < .7
+    if (p.stunt && !p.gap && !base.points[i-1]?.gap && !base.points[i+1]?.gap && p.s - last >= 9) {
+      const parts: SupportBox[] = [];
+      let previous: Vector3 | undefined;
+      for (const route of [...network.courses].sort((a,b) => a.points[i].lane! - b.points[i].lane!)) {
+        const rail = route.points[i];
+        const top = rail.position.clone().addScaledVector(rail.up, -.16);
+        const height = top.y - floor;
+        if (height < .3 || !table && height < 1) continue;
+        // Brace the towers in bays below the lowest adjacent shoulder.
+        if (previous && previous.distanceTo(top) > 3) {
+          const reach = Math.min(previous.y,top.y) - floor - 1.5;
+          const bays = Math.ceil(reach / 8);
+          for (let k=0; k<bays && reach>2; k++) for (const sign of [0,1]) {
+            const a = previous.clone().setY(floor + (k+sign) * reach/bays);
+            const b = top.clone().setY(floor + (k+1-sign) * reach/bays);
+            const axis = b.clone().sub(a);
+            parts.push({ center: a.lerp(b,.5), size: new Vector3(.20,axis.length(),.2),
+              rotation: new Quaternion().setFromUnitVectors(up,axis.normalize()) });
+          }
+        }
+        previous = top;
+        const rotation = new Quaternion().setFromAxisAngle(up, Math.atan2(p.forward.x,p.forward.z));
+        parts.push({ center: top.clone().addScaledVector(up,-height/2), size: new Vector3(.38,height,.4), rotation },
+          { center: top.clone().addScaledVector(up,.075-height), size: new Vector3(.85,.15,.85), rotation },
+          { center: top, size: new Vector3(1.6,.24,.46),
+            rotation: new Quaternion().setFromRotationMatrix(basis.makeBasis(rail.right,rail.up,rail.forward)) });
+      }
+      if (parts.length && !parts.some(part=>blocked(part,p.s))) {
+        frames.set(i,parts);
+        last = p.s;
+      }
+    }
+    if (p.stunt || p.gap || p.s - last < (p.position.y > .7 ? 9 : 16) || p.up.y < .75 || !table && p.position.y < .7
       || skipFrames.has(kinds[p.piece])) continue;
     const first = network.courses[0].points[i].position, lastRail = network.courses[network.count - 1].points[i].position;
     const width = Math.abs(first.clone().sub(lastRail).dot(p.right)) + ROAD_HALF_WIDTH * 2;

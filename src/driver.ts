@@ -1,4 +1,4 @@
-import { CAR_HEIGHT, JUMP_RUNOUT, integrateFlight } from './jump';
+import { CAR_HEIGHT, RUNWAY, StuntFlight } from './jump';
 
 import { Vector3 } from 'three';
 import type { RoadCollision, Hit } from './road-collision';
@@ -65,7 +65,9 @@ export class Driver {
     return this.course.points.length ? this.course.points[pointIndex(this.course, this.distance)].lane ?? this.lapLane : this.lapLane;
   }
   private nextRail() { return typeof this.shift === 'number' ? (this.lapLane + this.shift) % this.lanes.length : this.shift[this.lapLane]; }
-  private plannedFlight?: { start: TrackPoint; end: TrackPoint; first: number; last: number; time: number };
+  private plannedFlight?: StuntFlight;
+  private retryJump = false;
+  get motion() { return this.plannedFlight?.state ?? this.state; }
   isPlannedJump = false;
   get jumping() { return this.airborne || this.isPlannedJump; }
   activateBoost() { this.speed = 200 / 3.6; }
@@ -75,6 +77,7 @@ export class Driver {
     const point = this.course.points[pointIndex(this.course, this.checkpoint)];
     if (this.recoveryAvailable && !this.recoveryAvailable(point)) return;
     this.distance = this.checkpoint;
+    this.retryJump = false;
     this.speed = this.fallTime = this.risk = this.aheadRisk = this.flightTime = 0;
     this.balance = null;
     this.airborne = false;
@@ -96,54 +99,51 @@ export class Driver {
       this.crash('Нет площадки приземления', lip ?? points[firstGap]);
       return;
     }
-    let end = landing + 1;
-    while (end + 1 < points.length && points[end + 1].piece === lip.piece && points[end + 1].t <= JUMP_RUNOUT) end++;
-    this.plannedFlight = { start, end: points[end], first: landing, last: end, time: 0 };
+    let runway = firstGap - 1;
+    while (runway > 0 && points[runway - 1].piece === lip.piece && points[runway - 1].t >= RUNWAY) runway--;
+    this.checkpoint = points[runway].s;
+    this.plannedFlight = new StuntFlight(lip, start, this.speed, this.lanes.length);
     this.isPlannedJump = true;
     this.balance = null;
-    this.freeHeading.copy(lip.position).sub(points[Math.max(0, firstGap - 3)].position).normalize();
-    this.freeUp.copy(lip.up).addScaledVector(this.freeHeading, -lip.up.dot(this.freeHeading)).normalize();
-    this.airPosition.copy(lip.position).addScaledVector(lip.up, CAR_HEIGHT);
-    this.airVelocity.copy(this.freeHeading).multiplyScalar(this.speed);
+    this.risk = this.aheadRisk = 0;
+    this.airPosition.copy(this.plannedFlight.origin);
     this.distance = lip.s;
     this.stepJump(dt);
   }
 
   private stepJump(dt: number) {
     const flight = this.plannedFlight!;
-    const { start, end } = flight;
-    const next = integrateFlight(this.airPosition, this.airVelocity, dt, this.target);
-    flight.time += dt;
-    const axis = end.forward;
-    const up = end.up;
-    const above = this.displacement.copy(this.airPosition).sub(start.position).dot(up) - CAR_HEIGHT;
-    const below = this.displacement.copy(next).sub(start.position).dot(up) - CAR_HEIGHT;
-    const hit = this.collision?.sweep(this.airPosition, next, this.freeHeading, this.freeUp);
-    const intendedSurface = hit?.rail === this.lapLane && hit.index >= flight.first - 2 && hit.index <= flight.last;
-    const departing = hit?.rail === this.lapLane && flight.time < .10 && hit.index < flight.first;
-    if (hit && !intendedSurface && !departing) {
-      this.airPosition.lerp(next, hit.time);
-      this.airVelocity.y -= G * dt * hit.time;
-      this.crash('Удар во время прыжка', start);
+    const { lip, pad } = flight;
+    const remaining = Math.max(0, dt - (flight.duration - flight.time));
+    const t = flight.advance(dt, this.target, this.airVelocity, this.freeHeading, this.freeUp);
+    const hit = this.collision?.sweep(this.airPosition, this.target, this.freeHeading, this.freeUp);
+    const ownPad = hit?.rail === this.lapLane && this.course.points[hit.index].piece === lip.piece;
+    if (hit && !ownPad) {
+      this.airPosition.lerp(this.target, hit.time);
+      this.crash('Удар во время прыжка', lip);
       return;
     }
-    if (above >= 0 && below <= 0 && this.airVelocity.dot(up) - G * up.y * dt < 0) {
-      const fraction = above / Math.max(.00001, above - below);
-      const touchdown = this.displacement.copy(this.airPosition).lerp(next, fraction);
-      const along = touchdown.sub(start.position).dot(axis);
-      const span = end.s - start.s;
-      if (along >= 0 && along <= span && Math.abs(touchdown.dot(end.right)) < .69) {
-        this.distance = start.s + along;
-        this.speed = Math.max(0, this.airVelocity.dot(axis));
-        this.isPlannedJump = false;
-        this.plannedFlight = undefined;
+    this.airPosition.copy(this.target);
+    this.distance = lip.s + (pad.s - lip.s) * t;
+    if (!flight.successful) {
+      // Let gravity carry the car below the receiving lip, into the open gap.
+      if (this.airPosition.y < lip.position.y - 1 || t >= .96 || flight.time > 2.5) {
+        this.retryJump = true;
+        this.crash('Недолёт · на отрыве нужно 100 км/ч', lip);
+      }
+      return;
+    }
+    if (t >= 1) {
+      const offset = this.displacement.copy(this.airPosition).sub(pad.position);
+      if (Math.abs(offset.dot(pad.up) - CAR_HEIGHT) > .02 || Math.abs(offset.dot(pad.right)) > .1
+          || this.airVelocity.dot(pad.forward) <= 0) {
+        this.crash('Приземление мимо направляющей', pad);
         return;
       }
-    }
-    this.airPosition.copy(next);
-    this.airVelocity.y -= G * dt;
-    if (flight.time > 2 || this.airPosition.y < start.position.y - 7) {
-      this.crash('Приземление мимо направляющей', start);
+      this.speed = this.airVelocity.dot(pad.forward);
+      this.distance = pad.s + remaining * this.speed;
+      this.isPlannedJump = false;
+      this.plannedFlight = undefined;
     }
   }
 
@@ -184,7 +184,7 @@ export class Driver {
       this.fallingVelocity.y -= G * dt;
       if (this.fallingPosition.y < -150) this.fallingVelocity.set(0, 0, 0);
       this.fallTime += dt;
-      if (this.autoRight && this.fallTime > 1.4) this.recover();
+      if ((this.autoRight || this.retryJump) && this.fallTime > 1.4) this.recover();
       return;
     }
     if (this.state === 'finished' || !this.course.closed) return;
@@ -227,6 +227,7 @@ export class Driver {
     this.speed = this.airborne ? Math.max(0, Math.min(MAX_SPEED, this.airVelocity.dot(point.forward)))
       : Math.max(0, Math.min(Math.max(MAX_SPEED, oldSpeed), this.speed + acceleration * dt));
     const lapDistance = this.course.length;
+    const before = this.distance;
     this.distance += (oldSpeed + this.speed) * .5 * dt;
     this.elapsed += dt;
     this.lapTime += dt;
@@ -272,12 +273,16 @@ export class Driver {
 
     const contactIndex = pointIndex(this.course, this.distance);
     const contactPoint = this.course.points[contactIndex];
-    if (contactPoint.gap) {
-      let firstGap = contactIndex;
+    if (dt > 0 && (contactPoint.gap || this.course.points[contactIndex + 1]?.gap)) {
+      let firstGap = contactPoint.gap ? contactIndex : contactIndex + 1;
       while (firstGap > 0 && this.course.points[firstGap - 1].gap) firstGap--;
       const lip = this.course.points[firstGap - 1];
-      const remainder = lip ? (this.distance - lip.s) / Math.max(this.speed, .01) : 0;
-      this.launchJump(firstGap, Math.min(dt, Math.max(0, remainder)));
+      // Split this physics step at the physical edge, including a start exactly on it.
+      const span = Math.max(0, lip.s - before);
+      const crossingSpeed = Math.sqrt(Math.max(0, oldSpeed ** 2 + 2 * span * (this.speed - oldSpeed) / dt));
+      const onRoad = Math.min(dt, 2 * span / Math.max(.001, oldSpeed + crossingSpeed));
+      this.speed = crossingSpeed;
+      this.launchJump(firstGap, dt - onRoad);
       return;
     }
     const actual = margin(contactPoint, this.speed, this.magnet);

@@ -50,6 +50,15 @@ for (const players of [2, 3, 4]) test('offline split screen for ' + players + ' 
   await expect(panes.first().locator('.local-map canvas').first()).toBeVisible();
   for (const key of gas) await page.keyboard.down(key);
   await expect.poll(async () => (await panes.locator('.local-speed').allTextContents()).every(speed => +speed >= 5)).toBe(true);
+  if (players === 2) {
+    await page.locator('#pause').click();
+    const before = await panes.allTextContents();
+    for (const key of gas) await page.keyboard.up(key);
+    await page.waitForTimeout(500);
+    expect(await panes.allTextContents()).toEqual(before);
+    await page.keyboard.press('p');
+    for (const key of gas) await page.keyboard.down(key);
+  }
   await page.keyboard.down('s');
   await expect.poll(async () => {
     const speed = (await panes.locator('.local-speed').allTextContents()).map(Number);

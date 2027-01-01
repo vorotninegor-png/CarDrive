@@ -295,7 +295,7 @@ export function localPanel(graphics: ReturnType<typeof view>, hooks: {
   testPanel.addEventListener('toggle', () => { if (!testPanel.open) { clear(); stopCheck(); } });
 
   return {
-    frame,
+    frame, clear,
     enter() {
       const track = field('track');
       const selected = track.value || 'new';

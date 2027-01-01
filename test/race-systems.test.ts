@@ -67,7 +67,7 @@ it('flies through a road gap and lands four cars on their mirrored rails without
   const cars = routes.map((_, rail) => {
     const car = new Driver(routes, null, 50, 1, rail, net.permutation);
     car.state = 'driving';
-    car.speed = 22;
+    car.speed = 34;
     return car;
   });
   const collide = vehicleContacts(cars);
@@ -75,7 +75,7 @@ it('flies through a road gap and lands four cars on their mirrored rails without
   const airSamples: number[] = [];
   for (let frame = 0; frame < 1800 && cars.some(car => car.state !== 'finished'); frame++) {
     for (const [i, car] of cars.entries()) {
-      car.step({ gas: car.speed < 22, brake: car.speed > 22.5 }, 1 / 120);
+      car.step({ gas: car.speed < 34, brake: car.speed > 34.5 }, 1 / 120);
       if (car.jumping) seen.add(i);
     }
     if (cars[0].jumping) airSamples.push(cars[0].airPosition.y);
@@ -112,8 +112,8 @@ it('ejects a stationary driver after a swept hit and queues recovery until the r
   expect(a.state).toBe('driving');
 });
 
-it('conserves horizontal flight velocity and lands across the intended speed range', () => {
-  for (const lanes of [1, 2, 3, 4]) for (const speed of [18, 30, 41.5]) {
+it('conserves horizontal launch velocity before trim and lands across the intended speed range', () => {
+  for (const lanes of [1, 2, 3, 4]) for (const speed of [29, 30, 41.5]) {
     const net = compileLayout({ name: 'Пролёт', lanes, pieces: [stockPiece('swapJump'), stockPiece('long')] });
     const routes = net.courses.map(route => ({ ...route, closed: true }));
     const collision = new RoadCollision(routes);
