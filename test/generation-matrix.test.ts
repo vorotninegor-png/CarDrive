@@ -135,3 +135,18 @@ it('routes the complete catalog through the center of the mountain circuit', asy
   expect(infieldShare(network)).toBeGreaterThanOrEqual(.18);
   expect(generatorPalette.every(kind => layout.pieces.some(piece => piece.kind === kind))).toBe(true);
 });
+
+it('builds a race-speed profile without automatic stunt pieces and keeps the selected ones', async () => {
+  const { planTracks } = await import('../src/generator');
+  for (const types of [[], ['loop']] as const) {
+    const plan = planTracks(400, 9, 4, 75, 918, types, false, undefined, 'circuit');
+    let node = plan.next();
+    while (!node.done) node = plan.next();
+    const { network, layout } = node.value;
+    expect(network.closed).toBe(true);
+    expect(network.problems.size).toBe(0);
+    expect(layout.pieces.some(piece => piece.kind === 'long' && piece.length === 112)).toBe(true);
+    expect(layout.pieces.some(piece => piece.kind === 'loop')).toBe(types.includes('loop' as never));
+    expect(layout.pieces.some(piece => ['spiral', 'barrel', 'doubleLoop', 'swapJump', 'boost'].includes(piece.kind))).toBe(false);
+  }
+});

@@ -25,6 +25,7 @@ test('shows mountains, outdoor water and vegetation from overview and cockpit', 
   await page.locator('#world-seed').fill('Альпийская лига');
   await page.locator('#piece-count').fill('400');
   await page.locator('#difficulty').fill('9');
+  await page.locator('#track-profile').selectOption('circuit');
   await page.locator('#track-seed').fill('98765');
   await page.locator('#run-generation').click();
   await expect(page.locator('#generate-info')).toContainText('400 элементов');

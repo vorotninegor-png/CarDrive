@@ -104,3 +104,27 @@ it('forms smooth connected mountains and grades the shoulder safely against the 
   }
   expect(data.river.every((point,i) => !i || point.level! <= data.river[i-1].level! + .00001)).toBe(true);
 });
+
+it('connects ordinary stock road to the modeled earth and leaves bridge decks clear', async () => {
+  const { roadbedSections } = await import('../src/terrain-roadbed');
+  const { buildTerrain, terrainInput, readTerrain } = await import('../src/terrain-field');
+  const { tableSurface, DECK_DEPTH } = await import('../src/supports');
+  const { network, layout } = buildTrack(180, 8, 4, 75, 918, ['bridge']);
+  const world = { ...defaults, theme: 'alpine' as const, seed: 'Каменистая долина', terrain: 94 };
+  const kinds = layout.pieces.map(part => part.kind);
+  const floor = tableSurface(network, kinds);
+  const field = readTerrain(buildTerrain(terrainInput(network, world, world.theme, layout.board!, floor, kinds)));
+  const height = (x: number, z: number) => floor + field.heightAt(x, z);
+  const sections = roadbedSections(network, kinds, height);
+  expect(sections.flat().length).toBeGreaterThan(50);
+  for (const row of sections.flat()) {
+    const point = network.base.points[row.index];
+    expect(kinds[point.piece]).not.toBe('bridge');
+    expect(point.gap).toBe(false);
+    expect(row.leftBase.y).toBeLessThan(height(row.leftBase.x,row.leftBase.z));
+    expect(row.rightBase.y).toBeLessThan(height(row.rightBase.x,row.rightBase.z));
+    expect(row.left.clone().sub(network.courses[0].points[row.index].position).dot(network.courses[0].points[row.index].up))
+      .toBeCloseTo(-DECK_DEPTH + .014, 5);
+  }
+  expect(network.base.points.some(point => kinds[point.piece] === 'bridge' && point.position.y > floor + 3)).toBe(true);
+});

@@ -3,7 +3,7 @@ import { worldAudio } from './world-audio';
 import { clearance as decorClearance, decorNames, defaults, parseWorld, randomWorld, themes, worldEffects, worldPresets, type WorldEffect, type Decoration } from './world-layout';
 import { isTurnModule } from './track-shapes';
 import { autoClose, kinds, generatorPalette, editorPalette, MAX_PIECES, type Layout, type Piece } from './track';
-import { buildTrack, planTracks, trackSeed } from './generator';
+import { buildTrack, planTracks, profiles, trackSeed, type TrackProfile } from './generator';
 import { BOARD_SIZE, centerBoard, fitsBoard } from './board';
 import { stockPiece, closeStockStraights } from './stock';
 import { compileLayout, type Network } from './network';
@@ -712,6 +712,11 @@ function start() {
   const seedInput = input('track-seed');
   seedInput.value = setting('trackSeed') ?? '';
   const generatorLanes = find<HTMLSelectElement>('generator-lanes');
+  const profileSelect = find<HTMLSelectElement>('track-profile');
+  profileSelect.replaceChildren(...Object.entries(profiles).map(([id,title]) => new Option(title,id)));
+  const savedProfile = setting('trackProfile') ?? 'auto';
+  profileSelect.value = Object.hasOwn(profiles, savedProfile) ? savedProfile : 'auto';
+  profileSelect.onchange = () => rememberSetting('trackProfile', profileSelect.value);
   const worldSelect = find<HTMLSelectElement>('world-theme');
   worldSelect.replaceChildren(...Object.entries(themes).map(([id, title]) => new Option(title, id)));
   const worldValues = { theme: worldSelect, seed: input('world-seed'), density: input('world-density'),
@@ -807,7 +812,7 @@ function start() {
       rememberSetting('trackSeed', seed);
       const effectiveSeed = seed || String(Date.now());
       const scenery = worldSettings(effectiveSeed);
-      const candidates = planTracks(size, level, laneCount, +magnet.value, trackSeed(effectiveSeed), selectedKinds, false, scenery);
+      const candidates = planTracks(size, level, laneCount, +magnet.value, trackSeed(effectiveSeed), selectedKinds, false, scenery, profileSelect.value as TrackProfile);
       let result = candidates.next();
       while (!result.done) {
         status('Построение трассы · попытка ' + result.value);

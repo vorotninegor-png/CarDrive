@@ -134,7 +134,7 @@ export function worldView() {
     const manual = layout.decorations?.length ? layout.decorations.filter(clearance(network)) : [];
     const tier = worldTier(world?.quality);
     const objects = [...generated.objects, ...manual];
-    if (world && layout.board && generated.theme !== 'empty' && world.terrain > 0) {
+    if (world && layout.board && generated.theme !== 'empty') {
       terrain = terrainView(network, world, generated.theme, layout.board, floor, ground[generated.theme], layout.pieces.map(piece => piece.kind), populate);
       root.add(terrain.surface);
     } else populate();

@@ -9,6 +9,9 @@ import { compileLayout, type Network } from './network';
 import { CORNER_CUT, SOCKET_UNIT, splitStockTurn, stockPiece, straightUnits, turnKinds } from './stock';
 import { compile, CLOSURE_BUDGET, kinds, MAX_PIECES, MIN_PIECES, generatorPalette, palette, type Kind, type Layout, type Piece } from './track';
 
+export const profiles = { auto: 'Авто по окружению', circuit: 'Гоночное кольцо', stunt: 'Конструктор с трюками' } as const;
+export type TrackProfile = keyof typeof profiles;
+
 export type Generated = { layout: Layout; network: Network };
 type Point = [number, number];
 type Slot = { size: number } | { piece: Piece };
@@ -465,7 +468,7 @@ export function infieldShare(network: Network) {
 }
 
 function* planExact(count: number, level: number, lanes: number, magnet: number, seed: number,
-  selection: readonly Kind[], legacyShuffle: boolean, attempts: number, world?: WorldSettings): Generator<number, Generated> {
+  selection: readonly Kind[], legacyShuffle: boolean, attempts: number, world?: WorldSettings, profile: TrackProfile = 'auto'): Generator<number, Generated> {
   const required = new Set(selection);
   if (required.has('shuffle') && lanes === 1) throw new Error('Для детали «Перемешивание» нужны две дорожки или больше.');
   if (required.size > count) throw new Error('Увеличьте число элементов, чтобы поместились все выбранные детали.');
@@ -481,9 +484,10 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
   if (unsafe.length) throw new Error('При текущем сцеплении или ширине не подходят детали: ' + unsafe.map(kind => kinds[kind]).join(', ') + '.');
   const mountainRoad = !legacyShuffle && world?.theme !== undefined
     && ['alpine', 'snow', 'canyon', 'forest', 'conifer', 'tropical', 'coast', 'plains'].includes(world.theme);
-  const roadParts = new Set<Kind>(['short', 'straight', 'long', 'bridge', 'tunnel', 'boost', 'chicane', 'wave']);
+  const closedCircuit = !legacyShuffle && (profile === 'circuit' || profile === 'auto' && mountainRoad);
+  const roadParts = new Set<Kind>(['short', 'straight', 'long', 'bridge', 'tunnel', 'chicane']);
   const choices = safe.filter(kind => (grades[kind] ?? 1) <= level && kind !== 'wovenLoop' && kind !== 'swapJump'
-    && (!mountainRoad || roadParts.has(kind) || required.has(kind)));
+    && (!closedCircuit || roadParts.has(kind) || required.has(kind)));
   const quantum = safe.map(k => straightUnits[k]!).reduce(gcd);
   let reason = '';
   let bestCatalog: Generated | undefined;
@@ -591,14 +595,23 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     if (!linked) continue;
     const mandatory = reserve(linked, required, attempt, lanes);
     if (!mandatory) continue;
-    const terrace = mountainRoad && highland && level >= 4 ? mandatory.findIndex(slot => 'size' in slot && slot.size >= 84) : -1;
+    const terrace = closedCircuit && (highland || level >= 7) && level >= 4 ? mandatory.findIndex(slot => 'size' in slot && slot.size >= 84) : -1;
     const graded = terrace < 0 ? mandatory : mandatory.flatMap((slot, index): Slot[] => {
       if (index !== terrace || !('size' in slot)) return [slot];
       const margin = Math.floor((slot.size - 64) / 2);
       return [{ size: margin }, ...(['climb', 'raisedSpan', 'descent'] as const).map(kind => ({ piece: stockPiece(kind) })),
         { size: slot.size - margin - 64 }];
     });
-    const decorated = interior && attempt < 10 ? decorate(graded, choices, level, random) : graded;
+    const speedZones = new Set(graded.flatMap((slot, i) => 'size' in slot && slot.size >= straightUnits.long! + 12
+      ? [{ index: i, size: slot.size }] : []).sort((a, b) => b.size - a.size)
+      .slice(0, count >= 160 ? 2 : 1).map(slot => slot.index));
+    const paced = closedCircuit ? graded.flatMap((slot, index): Slot[] => {
+      if (!speedZones.has(index) || !('size' in slot)) return [slot];
+      const length = straightUnits.long!;
+      const approach = Math.floor((slot.size - length) / 2);
+      return [{ size: approach }, { piece: stockPiece('long') }, { size: slot.size - approach - length }];
+    }) : graded;
+    const decorated = interior && attempt < 10 && !closedCircuit ? decorate(paced, choices, level, random) : paced;
     let pieces = fill(decorated, count, choices, level, random)
       ?? (decorated === mandatory ? null : fill(mandatory, count, choices, level, random));
     if (!pieces && count <= 40) {
@@ -642,7 +655,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
 }
 
 export function* planTracks(count: number, level: number, lanes: number, magnet: number, seed = Date.now(),
-  selection: readonly Kind[] = [], legacyShuffle = false, world?: WorldSettings): Generator<number, Generated> {
+  selection: readonly Kind[] = [], legacyShuffle = false, world?: WorldSettings, profile: TrackProfile = 'auto'): Generator<number, Generated> {
   if (!Number.isInteger(count) || count < MIN_PIECES || count > MAX_PIECES || !Number.isInteger(level) || level < 1 || level > 10
     || !Number.isInteger(lanes) || lanes < 1 || lanes > 4) throw new RangeError('Параметры генерации вне диапазона.');
   const min = legacyShuffle ? count : Math.max(count, new Set(selection).size);
@@ -650,7 +663,7 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
   let attempt = 0;
   let failure = '';
   for (let size = min; size <= ceiling; size++) {
-    const candidates = planExact(size, level, lanes, magnet, seed, selection, legacyShuffle, size === count || legacyShuffle ? 30 : 6, world);
+    const candidates = planExact(size, level, lanes, magnet, seed, selection, legacyShuffle, size === count || legacyShuffle ? 30 : 6, world, profile);
     try {
       let candidate = candidates.next();
       while (!candidate.done) {

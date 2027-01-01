@@ -12,6 +12,7 @@ import type { Theme, WorldSettings } from './world-layout';
 import { worldEffect, worldTier, randomWorld } from './world-layout';
 import { landscapeNoise } from './terrain-noise';
 import { waterView } from './water-view';
+import { roadbedSections } from './terrain-roadbed';
 
 const tiles = 6;
 const size = 48;
@@ -114,7 +115,7 @@ function terrainMaterial(tier: number, theme: Theme, cloudOffset: { value: numbe
 }
 
 function buildView(data: TerrainData, network: Network, world: WorldSettings, theme: Theme, board: [number, number],
-  floor: number, groundColor: number, group: Group) {
+  floor: number, groundColor: number, group: Group, kinds: readonly Kind[]) {
   const field = readTerrain(data);
   const tier = worldTier(world.quality);
   const textureTier = world.textureDetail === undefined ? tier : Math.round(world.textureDetail / 20);
@@ -216,6 +217,25 @@ function buildView(data: TerrainData, network: Network, world: WorldSettings, th
     cell.active = land; cell.lod = lod;
     group.add(land);
   }
+  const bedPositions: number[] = [], bedColors: number[] = [], bedFaces: number[] = [], bedLayers: number[] = [];
+  for (const section of roadbedSections(network, kinds, (x, z) => floor + heightAt(x, z))) {
+    for (const [i, row] of section.entries()) {
+      const first = bedPositions.length / 3;
+      for (const [j, point] of [row.leftBase, row.left, row.right, row.rightBase].entries()) {
+        bedPositions.push(point.x, point.y, point.z);
+        bedColors.push(.26, .225, .177);
+        bedLayers.push(.13, .52, 0, j === 0 || j === 3 ? .49 : .96);
+      }
+      if (!i) continue;
+      for (let j = 0; j < 3; j++) {
+        const at = first + j;
+        bedFaces.push(at - 4, at, at - 3, at - 3, at, at + 1);
+      }
+    }
+  }
+  const bed = new Mesh(geometry(bedPositions, bedColors, bedFaces, bedLayers), ground);
+  bed.receiveShadow = true;
+  if (bedFaces.length) group.add(bed);
   const roadLod = tier >= 2 ? 1 : 2;
   for (const [index, cell] of cells.entries()) section(cell, trail.has(index) ? roadLod : baseStep);
 
@@ -291,6 +311,7 @@ function buildView(data: TerrainData, network: Network, world: WorldSettings, th
     dispose() {
       for (const tile of cells) tile.active?.geometry.dispose();
       surround.geometry.dispose();
+      bed.geometry.dispose();
       ground.dispose();
       water.dispose();
       group.clear();
@@ -309,7 +330,7 @@ export function terrainView(network: Network, world: WorldSettings, theme: Theme
     worker?.terminate(); worker = undefined;
     if (cancelled || land) return;
     terrainCache.set(network, { key: cacheKey, data });
-    land = buildView(data, network, world, theme, board, floor, groundColor, surface);
+    land = buildView(data, network, world, theme, board, floor, groundColor, surface, kinds);
     loaded(land);
   };
   const cached = terrainCache.get(network);
