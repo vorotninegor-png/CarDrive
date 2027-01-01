@@ -29,12 +29,12 @@ function model(kind: DecorKind, theme: Theme, variant: boolean, low = false): Pr
     case 'tree': return [[low ? 'lowWood' : variant ? 'birchWood' : 'oakWood', variant ? 0xf1dfcb : 0xb9a382, 0, 0, 0, .78, 1, .78],
       [low ? 'lowLeaves' : variant ? 'birchLeaves' : 'oakLeaves', variant ? 0xabba76 : 0x92ad77, 0, 0, 0, .78, 1, .78]];
     case 'pine': return [[low ? 'lowPineWood' : variant ? 'firWood' : 'pineWood', 0xb6a58c, 0, 0, 0, .85, 1, .85],
-      [low ? 'lowPineLeaves' : variant ? 'firLeaves' : 'pineLeaves', theme === 'snow' ? 0xc7d7d1 : 0x95bd9b, 0, 0, 0, .85, 1, .85]];
+      [low ? 'lowPineLeaves' : variant ? 'firLeaves' : 'pineLeaves', theme === 'snow' ? 0xc7d7d1 : 0x87977a, 0, 0, 0, .85, 1, .85]];
     case 'bush': return [['shrub', 0x9ca976, 0, 0, 0, 1.04, 1, 1]];
     case 'grass': return [['blades', theme === 'canyon' || theme === 'desert' ? 0xc5b36c : 0xabbc6c, 0, 0, 0, 1, 1, 1]];
     case 'fern': return [['fern', 0x9ca96d, 0, 0, 0, 1.14, 1, 1.14]];
     case 'reeds': return [['reeds', 0xaeb779, 0, -.07, 0, .82, 1, .82]];
-    case 'flower': return [['pillar', foliage, 0, .26, 0, .08, .55, .08], ['stone', 0xefb35c, 0, .55, 0, .34, .18, .34]];
+    case 'flower': return [['pillar', foliage, 0, .26, 0, .08, .55, .08], ['bloom', variant ? 0xb291ff : 0xffcf61, 0, .55, 0, 1, 1, 1]];
     case 'rock': return [['rock', theme === 'canyon' ? 0xc29d82 : 0xb3ada2, 0, .23, 0, 1.15, .95, 1.12]];
     case 'ridge': return [['outcrop', theme === 'canyon' ? 0xd1a07e : 0xb2aba4, 0, 0, 0, 2.35, 2.6, 2.35]];
     case 'pond': return [['pillar', 0x477f97, 0, .03, 0, 24, .11, 19]];
@@ -81,6 +81,32 @@ function model(kind: DecorKind, theme: Theme, variant: boolean, low = false): Pr
   }
 }
 
+function needleMap(){
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=256;
+  const ctx=canvas.getContext('2d')!;
+  const rng=randomWorld('spruce-bough');
+  ctx.lineCap='round';
+  function stroke(x:number,y:number,dx:number,dy:number,w:number){
+    ctx.strokeStyle='white';
+    ctx.lineWidth=w;
+    ctx.beginPath(); ctx.moveTo(x,y); ctx.lineTo(x+dx,y+dy); ctx.stroke();
+  }
+  stroke(0,128,253,0,6);
+  for(let i=0;i<39;i++) for(const side of [-1,1]){
+    const x=i*6.25;
+    const dx=(28+rng()*42)*(1-x/258),dy=side*(54+52*rng())*(1-x/270);
+    stroke(x,128,dx,dy,4);
+    for(let j=0;j<23;j++){
+      const u=j/23;
+      const nx=dx*(.04+.44*rng())+4, ny=dy*(rng()-.33)*.44;
+      stroke(x+u*dx,128+dy*u,nx,ny,1.5+rng()*2.4);
+    }
+  }
+  const map=new CanvasTexture(canvas);
+  map.anisotropy=4;
+  return map;
+}
 export function worldView() {
   const root = new Group();
   const material = new MeshStandardMaterial({ roughness: .8 });
@@ -99,19 +125,30 @@ export function worldView() {
   const pines = canopyMaterial(false), snowyPines = canopyMaterial(true);
   const naturalSolid = new MeshStandardMaterial({ roughness: .92, vertexColors: true });
   const leaves = new MeshStandardMaterial({ roughness: .88, vertexColors: true, side: DoubleSide });
+  const needles = new MeshStandardMaterial({map:needleMap(),alphaTest:.32,side:DoubleSide,roughness:.91,vertexColors:true});
   const wind = { value: 0 };
   const sway: MeshStandardMaterial['onBeforeCompile'] = shader => {
     shader.uniforms.uWorldWind = wind;
+    shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `
+      #include <lights_fragment_end>
+      #if NUM_DIR_LIGHTS > 0
+        float backlight = max(0.,dot(-directionalLights[0].direction,normalize(vViewPosition)));
+        reflectedLight.indirectDiffuse += diffuseColor.rgb*directionalLights[0].color*(.024+.14*pow(backlight,4.));
+      #endif
+    `);
     shader.vertexShader = 'uniform float uWorldWind;\n' + shader.vertexShader.replace('#include <begin_vertex>',
-      '#include <begin_vertex>\n#ifdef USE_INSTANCING\ntransformed.x += sin(uWorldWind + instanceMatrix[3].x * 0.13 + instanceMatrix[3].z * 0.09) * 0.065 * max(0.0, transformed.y);\n#endif');
+      '#include <begin_vertex>\n#ifdef USE_INSTANCING\nfloat phase = uWorldWind + dot(instanceMatrix[3].xz, vec2(.13,.09)); float flex = max(0.,transformed.y); transformed.xz += vec2(sin(phase)*.037 + sin(3.*phase+position.y*2.+position.x)*.015, cos(phase*1.39)*.021)*min(flex,1.6);\n#endif');
   };
-  foliage.onBeforeCompile = leaves.onBeforeCompile = sway;
+  needles.onBeforeCompile = foliage.onBeforeCompile = leaves.onBeforeCompile = sway;
   const matrix = new Object3D(), tint = new Color();
   const groups = new Map<string, { group: Group; x: number; z: number }>();
   type Lod = 'near' | 'far' | 'horizon';
-  type Batch = { x: number; z: number; priority: number; lod?: Lod; create: () => void };
+  type Batch = { score?: number; x: number; z: number; priority: number; lod?: Lod; create: () => void };
   const pendingBatches: Batch[] = [];
+  let groundAt: ((x:number,z:number)=>number) | undefined;
   let ticks = 0;
+  let lastSort = -1;
+  const queuedCamera = new Vector3(Infinity,0,Infinity);
   let flakes: Points | undefined;
   let terrain: ReturnType<typeof terrainView> | undefined;
   const lights: SpotLight[] = [];
@@ -119,6 +156,8 @@ export function worldView() {
   let ready = true;
   function reset() {
     pendingBatches.length = 0;
+    lastSort = -1;
+    groundAt = undefined;
     ready = false;
     for (const { group } of groups.values()) {
       group.children.forEach(mesh => (mesh as InstancedMesh).dispose());
@@ -148,6 +187,7 @@ export function worldView() {
     function populate(land?: { heightAt: (x: number, z: number) => number; field: ReturnType<typeof import('./terrain-field').readTerrain> }) {
     const dryObjects = new Set<DecorKind>(['tree', 'pine', 'bush', 'grass', 'flower', 'fern']);
     const field = land?.field;
+    if (land) groundAt = (x,z) => floor + land.heightAt(x,z);
     const free = clearance(network);
     ready = true;
     const flooded = (x: number,z: number) => {
@@ -189,7 +229,7 @@ export function worldView() {
         if (free(object)) { objects.push(object); count++; }
       }
     }
-    const batches = new Map<string, { group: Group; shape: keyof typeof shapes; moving: boolean; detail: boolean; lod?: Lod; items: [number, number, number, number, number, number, number, number][] }>();
+    const batches = new Map<string, { group: Group; shape: keyof typeof shapes; procedural:boolean; moving: boolean; detail: boolean; lod?: Lod; items: [number, number, number, number, number, number, number, number][] }>();
     const treeShadowLimit = objects.length > 1500;
     for (const object of objects) {
       const procedural = !manual.includes(object);
@@ -224,7 +264,7 @@ export function worldView() {
       if (tier >= 2 && (!treeShadowLimit || Math.sin(object.x * .21 + object.z) > .67) && ['tree', 'pine', 'building', 'garage', 'factory', 'stand', 'containers', 'tower'].includes(object.kind)) {
         const batchKey = key + ':shadow';
         let batch = batches.get(batchKey);
-        if (!batch) { batch = { group: chunk.group, shape: 'shadow', moving: false, detail: false, items: [] }; batches.set(batchKey, batch); }
+        if (!batch) { batch = { group: chunk.group, shape: 'shadow', procedural:false, moving: false, detail: false, items: [] }; batches.set(batchKey, batch); }
         const broad = ['building', 'garage', 'factory', 'stand', 'containers'].includes(object.kind) ? 9 : 4;
         batch.items.push([object.x + .6, groundY + .025, object.z - .5, broad * object.scale, 1, broad * .74 * object.scale, object.angle, 0xffffff]);
       }
@@ -246,15 +286,15 @@ export function worldView() {
           || ['flower', 'flag', 'marshal', 'falls'].includes(object.kind) && shape !== 'pillar'
           || object.kind === 'stand' && shape === 'pillar';
         const detail = ['grass', 'flower', 'tyres', 'bush', 'reeds', 'fern'].includes(object.kind);
-        const batchKey = key + ':' + shape + ':' + moving + ':' + detail + ':' + lod;
+        const batchKey = key + ':' + shape + ':' + moving + ':' + detail + ':' + lod + ':' + procedural;
         let batch = batches.get(batchKey);
-        if (!batch) { batch = { group: chunk.group, shape, moving, detail, lod, items: [] }; batches.set(batchKey, batch); }
+        if (!batch) { batch = { group: chunk.group, shape, procedural, moving, detail, lod, items: [] }; batches.set(batchKey, batch); }
         batch.items.push([object.x + (x * s + z * c) * object.scale, groundY + y * object.scale,
           object.z + (-x * c + z * s) * object.scale, width * object.scale, height * object.scale, depth * object.scale, object.angle, color]);
       }
       }
     }
-    for (const { shape, group, items, moving, detail, lod } of batches.values()) {
+    for (const { shape, group, items, moving, detail, lod, procedural } of batches.values()) {
       if (!items.length) continue;
       const [x, , z] = items[0];
       const priority = shape === 'outcrop' ? 0 : lod || shape.endsWith('Wood') ? 1 : shape === 'shrub' ? 2
@@ -263,12 +303,31 @@ export function worldView() {
       const natural = shapes[shape].hasAttribute('color');
       const surface = shape === 'silhouette' ? (generated.theme === 'snow' ? snowyPines : pines)
         : shape === 'lettering' ? advertisement : shape === 'shadow' ? shadowMaterial
+        : ['pineLeaves','firLeaves','lowPineLeaves'].includes(shape) ? needles
         : natural ? moving ? leaves : naturalSolid : moving ? foliage : material;
-      const mesh = new InstancedMesh(shapes[shape], surface, items.length);
-      for (const [index, [x, y, z, w, h, d, angle, color]] of items.entries()) {
+      // Generate satellites only as their batch streams in. Wood and crown use identical roots.
+      const kind = shape === 'blades' ? 'grass' : shape === 'shrub' ? 'bush' :
+        shape === 'reeds' ? 'reeds' : shape === 'fern' ? 'fern' :
+        lod && lod !== 'horizon' ? (/pine|fir/i.test(shape) ? 'pine' : 'tree') : undefined;
+      const copies = !procedural || !kind || !land || !world?.foliage ? 0 : (detail ? [0,0,1,4,6,9] : [0,0,0,1,2,4])[tier];
+      const filled = copies ? items.slice() : items;
+      if (copies && kind && land) for (const [px,,pz,w,h,d,angle,color] of items) {
+        const rng = randomWorld(px + ':' + pz);
+        for (let n=0; n<copies; n++) {
+          const theta = angle + 2.4*n + rng()*.72;
+          const spread = (detail ? .84 : 5.3)*(1+rng()*.87);
+          const x=px+Math.cos(theta)*spread, z=pz+Math.sin(theta)*spread, scale=.47+rng()*.49;
+          const y = land.heightAt(x,z);
+          if (flooded(x,z) || Math.abs(land.heightAt(x+2,z)-y)>1.44 || Math.abs(land.heightAt(x,z+2)-y)>1.44 ||
+            !free({kind,x,z,angle:theta,scale:scale*h})) continue;
+          filled.push([x,floor+y,z,w*scale,h*scale,d*scale,theta,color]);
+        }
+      }
+      const mesh = new InstancedMesh(shapes[shape], surface, filled.length);
+      for (const [index, [x, y, z, w, h, d, angle, color]] of filled.entries()) {
         matrix.position.set(x, y, z);
         matrix.rotation.set(0, angle, 0);
-        matrix.scale.set(w, h, d);
+        matrix.scale.set(w, lod ? h*(1+.115*Math.sin(x*.7-z*1.8)) : h, d);
         matrix.updateMatrix();
         mesh.setMatrixAt(index, matrix.matrix);
         mesh.setColorAt(index, tint.setHex(color).multiplyScalar(.92 + .16 * (Math.sin(x + z) + 1) / 2));
@@ -326,22 +385,22 @@ export function worldView() {
     const nearCutoff = tier >= 4 ? 205 : 145;
     const midCutoff = tier >= 3 ? 425 : 275;
     const deadline = performance.now() + (frameAverage > .033 ? 1 : 2.35);
-    for (let i = 0; i < 12 && pendingBatches.length && performance.now() < deadline; i++) {
-      let best = -1;
-      let distance = Infinity;
-      for (const [index, batch] of pendingBatches.entries()) {
-        const projected = ahead.reduce((distance, point) => Math.min(distance, (batch.x-point.x)**2 + (batch.z-point.z)**2), Infinity);
-        const actual = distanceToView(batch.x, batch.z);
-        const loadDistance = Math.min(actual,projected*1.35);
-        if (batch.lod === 'near' && (overview || loadDistance > (nearCutoff+100)**2)) continue;
-        if (batch.lod === 'far' && loadDistance > (midCutoff+100)**2) continue;
-        if (batch.lod === 'horizon' && !overview && loadDistance > forestReach**2) continue;
-        if (!batch.lod && !overview && loadDistance > (reach+135)**2) continue;
-        const d = loadDistance + batch.priority * 1800;
-        if (d < distance) { best = index; distance = d; }
+    // One priority pass per change of sector, instead of scanning the full queue per draw.
+    if (lastSort < 0 || ticks-lastSort >= 26 || queuedCamera.distanceToSquared(camera)>35**2) {
+      lastSort = ticks;
+      queuedCamera.copy(camera);
+      for (const batch of pendingBatches) {
+        let d = distanceToView(batch.x,batch.z);
+        for (const p of ahead) d=Math.min(d,1.35*((p.x-batch.x)**2+(p.z-batch.z)**2));
+        const limit = batch.lod==='near' ? (overview ? -1 : nearCutoff+100) :
+          batch.lod==='far' ? midCutoff+100 : overview ? Infinity : batch.lod==='horizon' ? forestReach : reach+135;
+        batch.score = limit<0 || d>limit**2 ? Infinity : d+batch.priority*1800;
       }
-      if (best < 0) break;
-      pendingBatches.splice(best, 1)[0].create();
+      pendingBatches.sort((a,b)=>b.score!-a.score!);
+    }
+    for (let i=0;i<22 && pendingBatches.length && performance.now()<deadline;i++) {
+      if (!Number.isFinite(pendingBatches[pendingBatches.length-1].score)) break;
+      pendingBatches.pop()!.create();
     }
     if (effects) { time += dt; wind.value = time * 1.15; }
 
@@ -354,12 +413,36 @@ export function worldView() {
         for (const item of [...group.children]) {
           const mesh = item as InstancedMesh;
           if (mesh.userData.lod === 'horizon' && distance < (forestReach + 280)**2) continue;
-          pendingBatches.push(mesh.userData.batch);
+          mesh.userData.batch.score=Infinity;
+          pendingBatches.unshift(mesh.userData.batch);
           mesh.dispose();
           mesh.removeFromParent();
         }
       }
       group.visible = overview || distance < forestReach ** 2;
+      // Cull only distant vegetation hidden behind a broad ridge in every view.
+      if (group.visible && !overview && groundAt && distance>470**2 && group.children.length) {
+        if (group.userData.recheck === undefined || ticks>=group.userData.recheck) {
+          group.userData.recheck=ticks+8;
+          const at=groundAt;
+          let top = -Infinity;
+          for (const child of group.children) {
+            const bounds = (child as InstancedMesh).boundingSphere;
+            top = bounds ? Math.max(top,bounds.center.y+bounds.radius) : Infinity;
+          }
+          group.userData.hidden=cameras.every(view=>{
+            for(const t of [.30,.48,.66]){
+              const limit=view.y+(top-view.y)*t+24;
+              const cx=view.x+(x-view.x)*t, cz=view.z+(z-view.z)*t;
+              if(at(cx,cz)<limit) continue;
+              const r=88*t;
+              if(Math.min(at(cx-r,cz),at(cx+r,cz),at(cx,cz-r),at(cx,cz+r))>limit) return true;
+            }
+            return false;
+          });
+        }
+        if (group.userData.hidden) group.visible=false;
+      }
       if (group.visible) {
         const close = !overview && tier >= 2 && distance < nearCutoff ** 2;
         const middle = !close && distance < midCutoff ** 2;

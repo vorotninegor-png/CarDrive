@@ -3,8 +3,6 @@ import {
 } from 'three';
 import { landscapeNoise } from './terrain-noise';
 
-const tile = 256, pad = 16, span = tile + pad * 2;
-const width = 4 * span, height = 2 * span;
 const profiles = [
   { base: [99, 110, 67], dark: [53, 65, 38], bright: [159, 158, 111], rough: .92, type: 'grass' },
   { base: [91, 73, 53], dark: [36, 31, 25], bright: [155, 132, 98], rough: .77, type: 'soil' },
@@ -18,9 +16,11 @@ const profiles = [
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
 
 // Packed PBR atlases. Gutters contain a wrapped copy of each tile for filtered sampling.
-export function landscapeTextures() {
+export function landscapePixels(tile=256) {
+  const pad = tile / 16, span = tile + pad * 2;
+  const width = 4 * span, height = 2 * span;
   const albedo = new Uint8Array(width * height * 4);
-  const surface = new Uint8Array(albedo.length);
+
   const normal = new Uint8Array(albedo.length);
   const relief = new Float32Array(tile * tile);
   const noise = landscapeNoise(19036721);
@@ -73,29 +73,30 @@ export function landscapeTextures() {
       const blend = colors[at] * 2 - 1;
       for (let c = 0; c < 3; c++) albedo[out + c] = Math.round(profile.base[c] + (blend > 0
         ? blend * (profile.bright[c] - profile.base[c]) : -blend * (profile.dark[c] - profile.base[c])));
-      albedo[out + 3] = 255;
+      albedo[out + 3] = Math.round(relief[at]*255);
       const dx = (relief[y * tile + (x + 1) % tile] - relief[y * tile + (x + tile - 1) % tile]) * 1.40;
       const dy = (relief[((y + 1) % tile) * tile + x] - relief[((y + tile - 1) % tile) * tile + x]) * 1.40;
       const length = Math.hypot(dx, dy, 1);
       normal[out] = Math.round(127.5 - dx / length * 127.5);
       normal[out + 1] = Math.round(127.5 - dy / length * 127.5);
-      normal[out + 2] = Math.round(127.5 + 127.5 / length);
-      normal[out + 3] = 255;
-      surface[out] = Math.round(clamp(profile.rough - relief[at] * .18) * 255);
-      surface[out + 1] = Math.round(clamp(.46 + relief[at] * .65) * 255);
-      surface[out + 2] = Math.round(relief[at] * 255);
-      surface[out + 3] = 255;
+      normal[out + 2] = Math.round(clamp(profile.rough - relief[at] * .18) * 255);
+      normal[out + 3] = Math.round(clamp(.46 + relief[at] * .65) * 255);
     }
   }
+  return {width,height,albedo,normal};
+}
+export function landscapeTextures(pixels=landscapePixels()) {
+  const {width,height,albedo,normal}=pixels;
   function texture(pixels: Uint8Array) {
     const map = new DataTexture(pixels, width, height, RGBAFormat);
     map.magFilter = LinearFilter;
     map.minFilter = LinearMipmapLinearFilter;
+    map.anisotropy = 8;
     map.generateMipmaps = true;
     map.needsUpdate = true;
     return map;
   }
   const color = texture(albedo);
   color.colorSpace = SRGBColorSpace;
-  return { color, normal: texture(normal), surface: texture(surface) };
+  return { color, normal: texture(normal) };
 }

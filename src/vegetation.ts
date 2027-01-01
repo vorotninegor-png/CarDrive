@@ -54,7 +54,7 @@ function hardwood(variant: number, lite: boolean) {
   const apex = point(.21, 5.6 + variant * .36, -.16);
   const parts: BufferGeometry[] = [colored(branch(point(0, 0, 0), apex, .24, .12, lite ? 5 : 8), 0x9b775c, .50)];
   const crown: BufferGeometry[] = [];
-  const count = lite ? 5 : 12;
+  const count = lite ? 5 : 18;
   for (let i = 0; i < count; i++) {
     const angle = i * 2.4 + rng() * .32, layer = i / count;
     const spread = (.83 + 1.65 * Math.sin(.18 + layer * 2.71)) * (.76 + rng() * .26);
@@ -64,29 +64,55 @@ function hardwood(variant: number, lite: boolean) {
     const span = (1.66 - layer * .50) * (lite ? 1.12 : 1);
     crown.push(colored(cluster(center, span, span * (variant === 1 ? 1.18 : .82), span * .92, String(i), lite ? 0 : 1),
       [0x93aa65, 0xa2b877, 0x8fa16b][(i + variant) % 3], .48));
+    if (!lite) for (let j=0; j<5; j++) {
+      const tip = center.clone().add(point(Math.sin(j*2.4+angle)*span*.85, (rng()-.35)*span,Math.cos(j*2.4+angle)*span*.85));
+      crown.push(colored(cluster(tip,span*.45,span*.34,span*.43,'twig:'+i+':'+j,0),j%2 ? 0xaaca73 : 0x98b25f,.63));
+    }
     if (!lite && i % 2 === 0) crown.push(colored(cluster(center.clone().multiplyScalar(1.09),
       span * .71, span * .75, span * .73, 'outer:' + i, 0), 0xa3bc70, .62));
   }
   return { wood: combine(parts), leaves: combine(crown) };
 }
-function conifer(lite: boolean, fir = false) {
-  const parts = [colored(branch(point(0, 0, 0), point(0, 7.3, 0), .23, .09, lite ? 5 : 8), 0xa07959, .61)];
-  const crown: BufferGeometry[] = [];
-  const layers = lite ? 4 : 8;
-  for (let i = 0; i < layers; i++) {
-    const t = i / layers, height = 1.7 + t * 5.52, width = (1 - t * (fir ? .91 : .84)) * (fir ? 1.69 : 2.18);
-    const geometry = new ConeGeometry(width, (fir ? 1.69 : 2.05) - t * .54, lite ? 6 : 12).translate(0, height, 0);
-    geometry.rotateY(i * .83);
-    crown.push(colored(geometry, i % 2 ? 0x92ad7e : 0x779777, .54));
-    if (!lite && i < 6) for (let j = 0; j < 5; j++) {
-      const angle = j * 1.257 + i * .71;
-      const tip = point(Math.cos(angle) * width, height - 1.1, Math.sin(angle) * width);
-      const inner = point(tip.x * .35, height - .64, tip.z * .35);
-      parts.push(colored(branch(point(0, height - .62, 0), tip, .07, .13, 5), 0x97795c, .59));
-      crown.push(colored(cluster(inner.lerp(tip, .54), width * .50, .33, width * .48, 'pine:' + j, 0), 0x8eaa76, .68));
+function conifer(lite: boolean, fir=false) {
+  const rng=randomWorld('needles:'+fir);
+  const wood=[colored(branch(point(0,-.25,0),point(0,6.77,0),.19,.06,lite?5:8),0xa38a74,.56)];
+  const pos:number[]=[], uv:number[]=[], colors:number[]=[], indices:number[]=[];
+  const layers=lite?8:15, count=lite?6:10, steps=lite?2:5;
+  for(let i=0;i<layers;i++) for(let j=0;j<count;j++){
+    const t=(i+rng()*.66)/layers;
+    const angle=j*2*Math.PI/count+i*2.4+rng()*.34;
+    const x=Math.cos(angle),z=Math.sin(angle);
+    const height=1.15+t*6.28;
+    const length=(fir?2.25:2.74)*(1-t*.92)*(.68+.37*rng());
+    const drop=(.18+.94*rng())*(1-t)-t*.29;
+    const breadth=(.29+.39*length)*(.86+rng()*.31);
+    const tip=point(x*length*.71,height-drop*.83,z*length*.71);
+    if(!lite && i<9) wood.push(colored(branch(point(0,height,0),tip,.044,.085,4),0x826950,.6));
+    for(let plane=0;plane<(lite?1:3);plane++){
+      const start=pos.length/3, roll=(plane-1)*1.04+rng()*.47-.24;
+      const tone=(.62+rng()*.38)*(.69+.31*t);
+      for(let k=0;k<=steps;k++) for(const side of [-1,1]){
+        const u=k/steps;
+        const off=side*breadth*(1-.49*u);
+        const reach=u*length;
+        pos.push(x*reach-z*off*Math.cos(roll),height-drop*u-.24*Math.sin(u*Math.PI)+off*Math.sin(roll),z*reach+x*off*Math.cos(roll));
+        uv.push(u,(side+1)/2);
+        const shade=tone*(.46+.54*u);
+        colors.push(shade*.72,shade*.84,shade*.55);
+        if(k && side===1){
+          const at=start+k*2;
+          indices.push(at-2,at,at-1,at-1,at,at+1);
+        }
+      }
     }
   }
-  return { wood: combine(parts), leaves: combine(crown) };
+  const leaves=new BufferGeometry();
+  leaves.setAttribute('position',new Float32BufferAttribute(pos,3));
+  leaves.setAttribute('color',new Float32BufferAttribute(colors,3));
+  leaves.setAttribute('uv',new Float32BufferAttribute(uv,2));
+  leaves.setIndex(indices);
+  leaves.computeVertexNormals();
+  return {wood:combine(wood),leaves};
 }
 
 function tuft(reed = false) {
@@ -94,13 +120,13 @@ function tuft(reed = false) {
   const positions: number[] = [];
   const faces: number[] = [];
   const levels = reed ? 4 : 3;
-  for (let i = 0; i < (reed ? 17 : 13); i++) {
+  for (let i = 0; i < (reed ? 42 : 40); i++) {
     const angle = rng() * Math.PI * 2, h = (reed ? .9 : .24) + rng() * (reed ? 1.15 : .66);
     const x = Math.cos(angle), z = Math.sin(angle), spread = rng() * .36;
     const first = positions.length / 3;
     for (let j = 0; j <= levels; j++) {
       const t = j / levels;
-      const side = (1 - t) * (reed ? .022 : .043);
+      const side = (1 - t) * (reed ? .014 : .026);
       const shift = spread + t * t * (reed ? .31 : .58);
       positions.push(x * shift - z * side, h * t, z * shift + x * side, x * shift + z * side, h * t, z * shift - x * side);
       const at = first + j * 2;
@@ -173,10 +199,15 @@ export function naturalShapes() {
   const pine = conifer(false), lowPine = conifer(true), fir = conifer(false,true);
   const shrub = combine([[-.48, .50, 0], [.45, .46, .22], [0, .74, -.12], [.12, .39, .46]]
     .map(([x, y, z], i) => colored(cluster(point(x, y, z), .74, .55, .66, 'bush:' + i, 1), 0xb5c77e, .52)));
-  const rock = colored(cluster(point(0, .46, 0), 1.1, .9, .92, 'rock', 1), 0xc1b8ae, .62);
+  const rock = colored(cluster(point(0, .46, 0), 1.1, .9, .92, 'rock', 3), 0xc1b8ae, .62);
   const outcrop = combine([rockFace(0,3.8),rockFace(1,2.7).rotateY(.73).translate(-.88,-.3,.52),
     rockFace(2,2.14).rotateY(1.63).translate(1.14,-.27,-.55)]);
-  return { oakWood: oak.wood, oakLeaves: oak.leaves, birchWood: birch.wood, birchLeaves: birch.leaves,
+  const bloom = combine(Array.from({ length: 7 }, (_, i) => {
+    const a = i * Math.PI * 2 / 7;
+    return colored(cluster(point(.084*Math.sin(a),.01*Math.cos(3*a),.084*Math.cos(a)),.048,.024,.077,'petal',0)
+      .translate(-.084*Math.sin(a),0,-.084*Math.cos(a)).rotateY(a).translate(.084*Math.sin(a),0,.084*Math.cos(a)),0xfff1d0,.75);
+  }));
+  return { bloom, oakWood: oak.wood, oakLeaves: oak.leaves, birchWood: birch.wood, birchLeaves: birch.leaves,
     lowWood: lowTree.wood, lowLeaves: lowTree.leaves, pineWood: pine.wood, pineLeaves: pine.leaves,
     lowPineWood: lowPine.wood, lowPineLeaves: lowPine.leaves, firWood: fir.wood, firLeaves: fir.leaves,
     shrub, rock, outcrop, fern: fern(), blades: tuft(), reeds: tuft(true) };

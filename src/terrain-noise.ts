@@ -50,26 +50,28 @@ export function landscapeNoise(seed: number) {
 export function erodeTerrain(height: Float32Array, width: number, step: number, iterations: number) {
   let flow = new Float32Array(height.length).fill(1);
   let sediment = new Float32Array(height.length);
-  const downhill = new Int32Array(height.length);
+  // Recompute drainage as the slopes change. Diagonals are longer by sqrt(2).
+  const neighbors = [-1, 1, -width, width, -width-1, -width+1, width-1, width+1];
   const fall = new Float32Array(height.length);
-  for (let j = 1; j < width - 1; j++) for (let i = 1; i < width - 1; i++) {
-    const index = j * width + i;
-    let next = index;
-    for (const test of [index - 1, index + 1, index - width, index + width])
-      if (height[test] < height[next]) next = test;
-    downhill[index] = next;
-  }
   for (let iteration = 0; iteration < iterations; iteration++) {
     const nextFlow = new Float32Array(height.length).fill(1);
     const nextSediment = new Float32Array(height.length);
     fall.fill(0);
     for (let j = 1; j < width - 1; j++) for (let i = 1; i < width - 1; i++) {
-      const index = j * width + i, next = downhill[index];
-      const difference = Math.max(0, height[index] - height[next]);
+      const index = j * width + i;
+      let next = index, difference = 0;
+      for (let k = 0; k < 8; k++) {
+        const n = index + neighbors[k];
+        const slope = (height[index] - height[n]) * (k < 4 ? 1 : Math.SQRT1_2);
+        if (slope > difference) { difference = slope; next = n; }
+        const loose = Math.max(0, slope - step * .79) * .038;
+        fall[index] -= loose;
+        fall[n] += loose;
+      }
       if (!difference) { fall[index] += sediment[index] * .34; continue; }
       const capacity = Math.min(1.5, difference * .08) * Math.log1p(flow[index]) * .39;
       const transported = Math.max(0, sediment[index] + (capacity - sediment[index]) * .31);
-      const scree = Math.max(0, difference - step * .85) * .13;
+      const scree = Math.max(0, difference - step * .85) * .067;
       fall[index] += sediment[index] - transported - scree;
       fall[next] += scree;
       nextFlow[next] += flow[index] * .81;

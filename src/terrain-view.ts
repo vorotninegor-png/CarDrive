@@ -3,18 +3,20 @@ import {
   BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, MeshStandardMaterial, Vector3,
 } from 'three';
 import type { Network } from './network';
-import { landscapeTextures } from './landscape-textures';
+import AtlasWorker from './atlas-worker?worker&inline';
+import { landscapeTextures, landscapePixels } from './landscape-textures';
 import { fade, landform } from './landform';
 import type { Kind } from './track';
 import { buildTerrain, readTerrain, terrainInput, type TerrainData } from './terrain-field';
 import TerrainWorker from './terrain-worker?worker&inline';
 import type { Theme, WorldSettings } from './world-layout';
-import { worldEffect, worldTier, randomWorld } from './world-layout';
+import { worldEffect, level, worldTier, randomWorld } from './world-layout';
 import { landscapeNoise } from './terrain-noise';
 import { waterView } from './water-view';
 import { landscapeBridges } from './landscape-bridges';
 import { roadbedSections } from './terrain-roadbed';
 
+import { terrainLod } from './graphics-budget';
 const size = 48;
 const baseStep = 4;
 const clamp = (n: number) => Math.min(1, Math.max(0, n));
@@ -22,27 +24,50 @@ type FrameLight = Parameters<ReturnType<typeof waterView>['update']>[0];
 
 const dry = new Set<Theme>(['canyon', 'desert']);
 let atlas: ReturnType<typeof landscapeTextures> | undefined;
+let previewAtlas: ReturnType<typeof landscapeTextures> | undefined;
+let upgrade: Promise<ReturnType<typeof landscapeTextures>> | undefined;
+function streamAtlas() {
+  return upgrade ??= new Promise(resolve=>{
+    let worker: Worker | undefined;
+    const finish = (pixels:ReturnType<typeof landscapePixels>)=>{
+      worker?.terminate();
+      atlas=landscapeTextures(pixels);
+      resolve(atlas);
+    };
+    try {
+      worker=new AtlasWorker();
+      worker.onmessage=event=>finish(event.data);
+      worker.onerror=event=>{event.preventDefault();finish(landscapePixels());};
+      worker.postMessage(null);
+    } catch { finish(landscapePixels()); }
+  });
+}
 const terrainCache = new WeakMap<Network, { key: string; data: TerrainData }>();
-function terrainMaterial(tier: number, theme: Theme, cloudOffset: { value: number }, cloudStrength: { value: number }, valleyMist: { value: number }) {
+function terrainMaterial(tier: number, theme: Theme, cloudOffset: { value: number }, cloudStrength: { value: number }, valleyMist: { value: number }, solar: { value: Vector3 }) {
   const material = new MeshStandardMaterial({ roughness: .91, vertexColors: true });
   if (tier === 0) return material;
-  atlas ??= landscapeTextures();
-  const maps = atlas;
+  const maps = tier>1 && atlas ? atlas : (previewAtlas ??= landscapeTextures(landscapePixels(64)));
+  const albedoAtlas={value:maps.color},normalAtlas={value:maps.normal};
+  if (tier>1 && !atlas) void streamAtlas().then(full=>{
+    albedoAtlas.value=full.color;
+    normalAtlas.value=full.normal;
+  });
   material.onBeforeCompile = shader => {
-    shader.uniforms.albedoAtlas = { value: maps.color };
-    shader.uniforms.surfaceAtlas = { value: maps.surface };
-    shader.uniforms.normalAtlas = { value: maps.normal };
+    shader.uniforms.albedoAtlas = albedoAtlas;
+    shader.uniforms.normalAtlas = normalAtlas;
     shader.uniforms.arid = { value: dry.has(theme) ? 1 : 0 };
     shader.uniforms.redStone = { value: theme === 'canyon' ? 1 : 0 };
     shader.uniforms.cloudOffset = cloudOffset;
     shader.uniforms.cloudStrength = cloudStrength;
     shader.uniforms.valleyMist = valleyMist;
+    shader.uniforms.uSolar = solar;
     shader.vertexShader = 'attribute vec4 geology;\nvarying vec4 terrainLayer;\nvarying vec3 terrainPoint;\n' + shader.vertexShader.replace(
       '#include <worldpos_vertex>', '#include <worldpos_vertex>\nterrainPoint = (modelMatrix * vec4(transformed, 1.0)).xyz;\nterrainLayer = geology;');
     shader.fragmentShader = `
       varying vec3 terrainPoint;
       varying vec4 terrainLayer;
-      uniform sampler2D albedoAtlas, surfaceAtlas, normalAtlas;
+      uniform sampler2D albedoAtlas, normalAtlas;
+      uniform vec3 uSolar;
       uniform float cloudOffset, cloudStrength, valleyMist, arid, redStone;
       vec4 terrainTexture(sampler2D atlas, float layer, vec2 uv) {
         vec2 cell = vec2(mod(layer,4.0), floor(layer/4.0));
@@ -59,7 +84,7 @@ function terrainMaterial(tier: number, theme: Theme, cloudOffset: { value: numbe
       }
     ` + shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
-      vec3 weights = abs(normalize(cross(dFdx(terrainPoint), dFdy(terrainPoint))));
+      vec3 weights = abs(inverseTransformDirection(normalize(vNormal), viewMatrix));
       weights = pow(weights, vec3(4.0));
       weights /= max(.001, weights.x + weights.y + weights.z);
       float distanceFade = 1.0-smoothstep(220.0,1650.0,distance(cameraPosition,terrainPoint));
@@ -67,35 +92,40 @@ function terrainMaterial(tier: number, theme: Theme, cloudOffset: { value: numbe
       float roadVerge = max(0.0,terrainLayer.w);
       float baseLayer = arid > .5 || terrainLayer.w < -.13 ? 4.0 : 0.0;
       float upperLayer = terrainLayer.z > .57 ? 5.0 : exposure > .39 ? 2.0 : roadVerge > .28 ? 3.0
-        : terrainLayer.y < .33 && arid < .5 ? 1.0 : 7.0;
+        : terrainLayer.y < .33 && arid < .5 ? 1.0 : terrainLayer.y > .65 && arid < .5 ? 6.0 : 7.0;
       vec3 worldPos = terrainPoint*.218;
       vec2 warp = vec2(sin(terrainPoint.z*.111+sin(terrainPoint.x*.071)),sin(terrainPoint.x*.107+sin(terrainPoint.z*.054)));
       worldPos.xz += warp*.29;
       vec4 lower = layeredMap(albedoAtlas,baseLayer,worldPos,weights);
       vec4 upper = layeredMap(albedoAtlas,upperLayer,worldPos*1.17+3.16,weights);
-      vec4 mapA = terrainTexture(surfaceAtlas,baseLayer,worldPos.xz);
-      vec4 mapB = terrainTexture(surfaceAtlas,upperLayer,worldPos.xz*1.17+3.16);
+      vec4 fineA = layeredMap(normalAtlas,baseLayer,worldPos,weights);
+      vec4 fineB = layeredMap(normalAtlas,upperLayer,worldPos*1.17+3.16,weights);
+      vec4 mapA = vec4(fineA.ba,lower.a,1.);
+      vec4 mapB = vec4(fineB.ba,upper.a,1.);
       float moistureBand = max((1.0-smoothstep(.07,.35,terrainLayer.y)), smoothstep(.70,.96,terrainLayer.y))*.42;
       float source = max(max(exposure*.99, roadVerge*.76), max(terrainLayer.z, moistureBand));
       float splat = smoothstep(.16,.84,source + (mapB.b-mapA.b)*.26);
       vec4 pbr = mix(mapA,mapB,splat);
       vec3 textureColor = mix(lower.rgb, upper.rgb, splat);
-      vec3 tinted = mix(diffuseColor.rgb, textureColor * (.76 + diffuseColor.rgb*.96), .29 + distanceFade*.64);
+      vec3 outcrop = layeredMap(albedoAtlas,2.0,worldPos*.115+warp.x*.033,weights).rgb;
+      float wetness = smoothstep(.61,.96,terrainLayer.y)*(1.0-terrainLayer.z);
+      float closeDetail = 1.-smoothstep(65.,380.,length(vViewPosition));
+      textureColor *= mix(vec3(1.),clamp(outcrop*5.6+.19,vec3(.53),vec3(1.55)),(.09+exposure*.32)*closeDetail);
+      textureColor *= 1.0-wetness*.24;
+      vec3 tinted = mix(diffuseColor.rgb, textureColor * (.76 + diffuseColor.rgb*.96), .19 + distanceFade*.52 + closeDetail*.19);
       vec2 c = terrainPoint.xz*.0023 + vec2(cloudOffset*.0028,cloudOffset*.0013);
       float cloudShade = smoothstep(.10,.59,sin(c.x+sin(c.y*1.3))*sin(c.y-.7*sin(c.x*.91)));
-      float strata = .5 + .5*sin(terrainPoint.y*.46 + terrainPoint.x*.017 + terrainPoint.z*.012 + mapB.b*.78);
+      float strata = .5 + .5*sin(terrainPoint.y*.24 + terrainPoint.x*.017 + terrainPoint.z*.012 + outcrop.r*5.8 + warp.x*.47);
       tinted *= mix(vec3(1.0), mix(vec3(.91,.67,.49),vec3(1.35,.90,.64),strata), redStone*exposure*.68);
       diffuseColor.rgb = tinted * (.91+.09*pbr.g) * (1.0-cloudShade*cloudStrength);
     `).replace('#include <roughnessmap_fragment>',
-      '#include <roughnessmap_fragment>\nroughnessFactor = clamp(pbr.r+.10,.44,1.0);')
+      '#include <roughnessmap_fragment>\nroughnessFactor = clamp(pbr.r+.06-wetness*.23,.39,1.0);')
       .replace('#include <normal_fragment_maps>', tier < 2 ? '#include <normal_fragment_maps>' : `
       #include <normal_fragment_maps>
       vec3 dpdx = dFdx(vViewPosition), dpdy = dFdy(vViewPosition);
       vec3 dx = cross(dpdy, normal), dy = cross(normal, dpdx);
       float det = dot(dpdx, dx);
-      vec3 fineA = terrainTexture(normalAtlas,baseLayer,worldPos.xz).xyz;
-      vec3 fineB = terrainTexture(normalAtlas,upperLayer,worldPos.xz*1.17+3.16).xyz;
-      vec2 microNormal = (mix(fineA.xy,fineB.xy,splat)*2.0-1.0) * distanceFade*.14;
+      vec2 microNormal = (mix(fineA.xy,fineB.xy,splat)*2.0-1.0) * distanceFade*closeDetail*.19;
       float fine = pbr.b*distanceFade*.008;
       normal = normalize(max(.0000001, abs(det))*normal
         + sign(det)*((dFdx(fine)+microNormal.x*length(dpdx))*dx + (dFdy(fine)+microNormal.y*length(dpdy))*dy));
@@ -104,11 +134,19 @@ function terrainMaterial(tier: number, theme: Theme, cloudOffset: { value: numbe
       #ifdef USE_FOG
         if (valleyMist > 0.00001) {
           float path = min(1700.0, distance(cameraPosition, terrainPoint)), density = 0.0;
-          for (int i = 0; i < 4; i++) {
-            float t = (float(i)+.5)*.25;
-            density += exp(-max(0.0,mix(cameraPosition.y, terrainPoint.y, t))*.023)*.25;
+          float lightPath=0.;
+          for (int i = 0; i < 7; i++) {
+            float t = (float(i)+.5)/7.;
+            vec3 samplePoint=mix(cameraPosition,terrainPoint,t);
+            float localDensity=exp(-max(0.,samplePoint.y)*.016)/7.;
+            vec2 ray=(samplePoint.xz-uSolar.xz*samplePoint.y/max(.13,uSolar.y))*.023+cloudOffset*.009;
+            float shaft=smoothstep(.24,.76,sin(ray.x)*cos(ray.y+sin(ray.x*.7)));
+            density+=localDensity;
+            lightPath+=localDensity*shaft;
           }
-          gl_FragColor.rgb = mix(gl_FragColor.rgb, fogColor, 1.0-exp(-valleyMist*path*density));
+          float phase=pow(max(0.,dot(normalize(terrainPoint-cameraPosition),uSolar)),6.);
+          vec3 veil=fogColor+vec3(1.,.87,.61)*phase*lightPath*cloudStrength*3.4;
+          gl_FragColor.rgb = mix(gl_FragColor.rgb, veil, 1.0-exp(-valleyMist*path*density));
         }
       #endif
       `);
@@ -121,12 +159,14 @@ function buildView(data: TerrainData, network: Network, world: WorldSettings, th
   floor: number, groundColor: number, group: Group, kinds: readonly Kind[]) {
   const field = readTerrain(data);
   const tier = worldTier(world.quality);
+  const detailTier = level(world, 'groundDetail');
   const textureTier = world.textureDetail === undefined ? tier : Math.round(world.textureDetail / 20);
   const cloudOffset = { value: 0 }, cloudStrength = { value: 0 }, valleyMist = { value: 0 };
-  const ground = terrainMaterial(textureTier, theme, cloudOffset, cloudStrength, valleyMist);
+  const solar = {value:new Vector3()};
+  const ground = terrainMaterial(textureTier, theme, cloudOffset, cloudStrength, valleyMist, solar);
   const bridges = landscapeBridges(network, kinds, (x, z) => floor + field.heightAt(x, z));
   if (bridges.spans) group.add(bridges.mesh);
-  const water = waterView(data, floor, worldEffect(world, 'reflections') ? Math.max(4, tier) : Math.min(tier, 3));
+  const water = waterView(data, floor, level(world, 'waterDetail'), level(world, 'reflectionDetail'));
   const forest = new Color(groundColor), moss = new Color(dry.has(theme) ? 0xbfa471 : 0x87915a);
   const sediments = new Color(dry.has(theme) ? 0xbb865b : 0x746753);
   const rock = new Color(dry.has(theme) ? 0xa57b60 : 0x8e8a82);
@@ -146,7 +186,7 @@ function buildView(data: TerrainData, network: Network, world: WorldSettings, th
 
   function paint(x: number, z: number, y: number, slope: number, concavity: number, geology: number[], verge = 0) {
     const patch = clamp(.5 + noise.fractal(x / 84, z / 84) * 1.24);
-    const moisture = clamp(.58 + noise.simplex(x / 128 + 13, z / 106) * .46 - y * .005);
+    const moisture = clamp((world.weather === 'rain' ? .80 : .55) + .28 * (1-fade(y/4)) + noise.simplex(x / 128 + 13, z / 106) * .46 - y * .005);
     const stone = clamp((slope - (dry.has(theme) ? .18 : .28)) * 1.85);
     const settled = theme === 'snow' ? (1 - fade((slope - .34)/.42)) * (.56 + .34 * moisture) : 0;
     const snowCover = Math.max(settled, clamp((y - data.snowline) / 34 + patch * .37 - slope * .35));
@@ -172,13 +212,14 @@ function buildView(data: TerrainData, network: Network, world: WorldSettings, th
     transition?: { to: number; frame: number; fine: boolean } };
   const cells: Tile[] = [];
   for (let row = 0; row < tiles; row++) for (let col = 0; col < tiles; col++) cells.push({ col, row, lod: NaN, desired: 0 });
-  function section(cell: Tile, lod: number, morphFrom?: number) {
+  function* section(cell: Tile, lod: number, morphFrom?: number) {
     const x0 = left + cell.col * size * step, z0 = near + cell.row * size * step;
     const slices = size / lod, width = slices + 1;
     const positions: number[] = [], colors: number[] = [], faces: number[] = [], normals: number[] = [], geology: number[] = [];
     function border(axis: number, fixed: number, vertical: boolean) {
       // Neighbouring LODs share this line, so changing one tile never opens a seam.
-      const unit = baseStep * step;
+      const outer = vertical ? fixed === left || fixed === left + data.size : fixed === near || fixed === near + data.size;
+      const unit = (outer ? baseStep : 1) * step;
       const offset = (axis - (vertical ? near : left)) / unit;
       const first = axis - unit * (offset - Math.floor(offset));
       const a = vertical ? heightAt(fixed, first) : heightAt(first, fixed);
@@ -191,8 +232,13 @@ function buildView(data: TerrainData, network: Network, world: WorldSettings, th
       if (x === x0 || x === x0 + size * step) return border(z, x, true);
       if (z === z0 || z === z0 + size * step) return border(x, z, false);
       if (unit >= 1) return heightAt(x, z);
-      const verge = fade((roadAt(x, z) - 13) / 22);
-      return heightAt(x, z) + noise.perlin(x*.37, z*.36)*.65*verge;
+      const y = heightAt(x,z);
+      const rim = Math.min(x-x0,z-z0,x0+size*step-x,z0+size*step-z);
+      const verge = fade((roadAt(x,z)-6)/13) * fade(rim/9) * fade((y-1.3)/3);
+      if (!verge) return y;
+      const ridge = noise.perlin(x*.126, z*.13);
+      const scree = noise.perlin(x*.37, z*.36);
+      return y + (ridge*.56 + scree*.21 + (unit <= .25 ? noise.perlin(x*.85,z*.81)*.09 : 0))*verge;
     }
     function previousSurface(x: number, z: number, level: number) {
       const interval = level * step;
@@ -204,20 +250,50 @@ function buildView(data: TerrainData, network: Network, world: WorldSettings, th
       return u + v < 1 ? rendered(sx, sz, level) * (1 - u - v) + b * u + c * v
         : rendered(sx + interval, sz + interval, level) * (u + v - 1) + b * (1 - v) + c * (1 - u);
     }
-    for (let j = 0; j <= slices; j++) for (let i = 0; i <= slices; i++) {
-      const x = x0 + i * step * lod, z = z0 + j * step * lod;
+    function vertex(x: number, z: number) {
       const elevation = rendered(x, z, lod);
-      if (morphFrom !== undefined) morph.push(x, floor + previousSurface(x, z, morphFrom) + .014, z);
+      if (morphFrom !== undefined) {
+        const boundary = x===x0 || z===z0 || x===x0+size*step || z===z0+size*step;
+        const origin = boundary ? elevation : previousSurface(x,z,morphFrom);
+        morph.push(x, floor + origin + .014, z);
+      }
       const [a, b, c, d] = [heightAt(x - step, z), heightAt(x + step, z), heightAt(x, z - step), heightAt(x, z + step)];
       normal.set(a - b, step * 2, c - d).normalize();
       normals.push(normal.x, normal.y, normal.z);
       positions.push(x, floor + elevation + .014, z);
       const shade = paint(x, z, elevation, Math.hypot(a - b, c - d) / (step * 2), elevation - (a + b + c + d) / 4, geology, 1 - fade((roadAt(x, z) - 1.4) / 7));
       colors.push(shade.r, shade.g, shade.b);
-      if (i < slices && j < slices) {
-        const index = j * width + i;
+      return positions.length / 3 - 1;
+    }
+    // Yield between blocks. The previous mesh stays on screen until its replacement is complete.
+    for (let j = 0; j <= slices; j++) {
+      const z = z0 + j * step * lod;
+      for (let i = 0; i <= slices; i++) vertex(x0 + i * step * lod, z);
+      if (j % Math.max(1, Math.floor(512 / width)) === 0) yield;
+    }
+    for (let j = 0; j < slices; j++) for (let i = 0; i < slices; i++) {
+      const index = j * width + i;
+      if (lod <= 1 || i && j && i < slices-1 && j < slices-1) {
         faces.push(index, index + width, index + 1, index + 1, index + width, index + width + 1);
+        continue;
       }
+      // Coarse cells sample every neighbour's boundary vertex instead of flattening a 35 m strip.
+      const u = lod * step, x = x0+i*u, z = z0+j*u;
+      const center = vertex(x+u/2,z+u/2);
+      const edge = (start: number, end: number, split: boolean) => {
+        let prev = start;
+        for (let k = 1; split && k < lod; k++) {
+          const a = k/lod;
+          const mid = vertex(positions[3*start]*(1-a)+positions[3*end]*a,positions[3*start+2]*(1-a)+positions[3*end+2]*a);
+          faces.push(center,prev,mid);
+          prev = mid;
+        }
+        faces.push(center,prev,end);
+      };
+      edge(index,index+width,i===0);
+      edge(index+width,index+width+1,j===slices-1);
+      edge(index+width+1,index+1,i===slices-1);
+      edge(index+1,index,j===0);
     }
     const surface = geometry(positions, colors, faces, geology, normals);
     if (morph.length) surface.morphAttributes.position = [new Float32BufferAttribute(morph, 3)];
@@ -246,8 +322,9 @@ function buildView(data: TerrainData, network: Network, world: WorldSettings, th
   const bed = new Mesh(geometry(bedPositions, bedColors, bedFaces, bedLayers), ground);
   bed.receiveShadow = true;
   if (bedFaces.length) group.add(bed);
-  const roadLod = tier >= 2 ? 1 : 2;
-  for (const [index, cell] of cells.entries()) section(cell, trail.has(index) ? roadLod : baseStep);
+  const roadLod = detailTier >= 2 ? 1 : 2;
+  for (const [index, cell] of cells.entries()) for (const _ of section(cell, trail.has(index) ? roadLod : baseStep)) { /* initial coverage */ }
+  let building: Generator | undefined;
 
   const edge: number[] = [];
   for (let i = 0; i < divisions; i += baseStep) edge.push(i);
@@ -280,42 +357,49 @@ function buildView(data: TerrainData, network: Network, world: WorldSettings, th
   return {
     heightAt, field,
     update(cameras: Vector3[], light: FrameLight, frameAverage: number, overview: boolean, effects: boolean) {
+      solar.value.copy(light.direction);
       cloudOffset.value = light.time;
       cloudStrength.value = effects && worldEffect(world, 'clouds') ? light.daylight * .21 : 0;
-      valleyMist.value = effects && tier >= 3 ? (world.weather === 'fog' ? .0032 : .00047) : 0;
+      valleyMist.value = effects && worldEffect(world, 'volumetric') && !overview ? (world.weather === 'fog' ? .0032 : .00047) : 0;
       water.update(light, effects && worldEffect(world, 'reflections') && !overview && cameras.length === 1 && frameAverage < .028,
         effects && worldEffect(world, 'waves'));
-      const detail = Math.max(0, tier - (frameAverage > .038 ? 2 : frameAverage > .026 ? 1 : 0));
+      const detail = Math.max(0, detailTier - (frameAverage > .044 ? 1 : 0));
       if (++frameCount % 8 === 1 || previousDetail !== detail) {
         previousDetail = detail;
         for (const [index, cell] of cells.entries()) {
           const center = centers[index];
-          const distance = Math.min(...cameras.map(camera => Math.hypot(center.x - camera.x, center.z - camera.z)));
-          const near = !overview && distance < (detail >= 4 ? 400 : 295) && detail > 0;
-          cell.desired = near && cameras.length === 1 && detail === 5 && distance < 107 ? .25
-            : near && detail >= 4 && distance < 198 ? .5 : near && detail >= 2 ? 1
-            : trail.has(index) ? roadLod : near || !overview && detail >= 3 && distance < 720 ? 2 : 4;
+          const half = size * step / 2;
+          const distance = Math.min(...cameras.map(camera => Math.hypot(
+            Math.max(0, Math.abs(center.x-camera.x)-half), Math.max(0, Math.abs(center.z-camera.z)-half),
+            camera.y-floor-heightAt(camera.x,camera.z))));
+          cell.desired = terrainLod(detail, distance, trail.has(index) ? roadLod : baseStep, cameras.length);
         }
       }
       for (const cell of cells) {
         const transition = cell.transition;
-        if (!transition || !cell.active?.morphTargetInfluences) continue;
+        if (!transition || transition.frame < 0 || !cell.active?.morphTargetInfluences) continue;
         const t = fade(++transition.frame / 14);
         cell.active.morphTargetInfluences[0] = transition.fine ? 1 - t : t;
         if (transition.frame >= 14) {
-          if (!transition.fine) section(cell, transition.to);
-          cell.transition = undefined;
+          if (transition.fine) cell.transition = undefined;
+          else if (!building) {
+            transition.frame = -1;
+            building = (function* () { yield* section(cell, transition.to); cell.transition = undefined; })();
+          } else transition.frame = 13;
         }
       }
       const next = cells.find(cell => !cell.transition && cell.desired > 0 && cell.desired !== cell.lod);
-      if (next && (frameAverage < .046 || frameCount % 3 === 0)) {
+      if (!building && next && (frameAverage < .046 || frameCount % 3 === 0)) {
         const to = next.desired < next.lod ? Math.max(next.desired, next.lod / 2) : Math.min(next.desired, next.lod * 2);
         const fine = to < next.lod;
-        if (fine) section(next, to, next.lod);
-        else section(next, next.lod, to);
-        if (next.active?.morphTargetInfluences) next.active.morphTargetInfluences[0] = Number(fine);
-        next.transition = { to, fine, frame: 0 };
+        building = (function* () {
+          yield* section(next, fine ? to : next.lod, fine ? next.lod : to);
+          if (next.active?.morphTargetInfluences) next.active.morphTargetInfluences[0] = Number(fine);
+          next.transition = { to, fine, frame: 0 };
+        })();
       }
+      const deadline = performance.now() + (frameAverage < .018 ? 3 : 1.6);
+      while (building && performance.now() < deadline) if (building.next().done) building = undefined;
     },
     dispose() {
       for (const tile of cells) tile.active?.geometry.dispose();

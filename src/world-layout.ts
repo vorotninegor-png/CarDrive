@@ -10,7 +10,13 @@ export const themes = {
 export type Theme = keyof typeof themes;
 export const worldPresets = { minimum: 'Минимальное', low: 'Низкое', medium: 'Среднее', high: 'Высокое', ultra: 'Ультра', extreme: 'Экстремальное' } as const;
 export type WorldQuality = keyof typeof worldPresets;
-export const worldEffects = { shadows: 'Динамические тени', reflections: 'Отражения на воде', waves: 'Волны и течение', clouds: 'Облака',
+export const graphicsLevels = { groundDetail: 'Геометрия рельефа', waterDetail: 'Вода', shadowDetail: 'Дальность и качество теней',
+  cloudDetail: 'Облака', reflectionDetail: 'Отражения' } as const;
+export type GraphicsLevel = keyof typeof graphicsLevels;
+export function level(world: WorldSettings | undefined, key: GraphicsLevel) {
+  return worldTier(world?.levels?.[key] ?? world?.quality);
+}
+export const worldEffects = { volumetric: 'Объёмная дымка и лучи', shadows: 'Динамические тени', reflections: 'Отражения на воде', waves: 'Волны и течение', clouds: 'Облака',
   ao: 'Контактное затенение SSAO', bloom: 'Мягкое свечение', fxaa: 'Сглаживание FXAA', grading: 'Цветокоррекция',
   motionBlur: 'Размытие движения', depthOfField: 'Глубина резкости', ssr: 'Экранные отражения SSR',
   filmic: 'Тональная компрессия ACES' } as const;
@@ -21,13 +27,14 @@ export interface WorldSettings {
   time: 'day' | 'sunset' | 'night' | 'cycle';
   weather: 'clear' | 'fog' | 'rain' | 'snow';
   quality: WorldQuality;
+  levels?: Partial<Record<GraphicsLevel, WorldQuality>>;
   effects?: Partial<Record<WorldEffect, boolean>>;
   distance?: number;
   textureDetail?: number;
 }
 export function worldEffect(world: WorldSettings | undefined, effect: WorldEffect) {
   const tier = worldTier(world?.quality);
-  const automatic = { shadows: tier >= 3, reflections: tier >= 4, waves: tier > 0, clouds: tier >= 2,
+  const automatic = { volumetric: tier >= 3, shadows: tier >= 3, reflections: tier >= 4, waves: tier > 0, clouds: tier >= 2,
     ao: tier >= 5, bloom: tier >= 4, fxaa: tier >= 4, grading: tier >= 3, motionBlur: false, depthOfField: false, ssr: false, filmic: true };
   return world?.effects?.[effect] ?? automatic[effect];
 }
@@ -231,6 +238,11 @@ export function parseWorld(value: unknown): WorldSettings | undefined {
     weather: p.weather === 'rain' || p.weather === 'snow' || p.weather === 'fog' ? p.weather : 'clear',
     quality: p.quality && Object.hasOwn(worldPresets, p.quality) ? p.quality : defaults.quality,
     distance: typeof p.distance === 'number' ? slider(p.distance, 60) : undefined,
+    levels: p.levels && typeof p.levels === 'object' ? Object.fromEntries(
+      (Object.keys(graphicsLevels) as GraphicsLevel[]).flatMap(key => {
+        const value = p.levels?.[key];
+        return value && Object.hasOwn(worldPresets, value) ? [[key, value]] : [];
+      })) : undefined,
     textureDetail: typeof p.textureDetail === 'number' ? slider(p.textureDetail, 65) : undefined,
     effects: p.effects && typeof p.effects === 'object'
       ? Object.fromEntries(Object.keys(worldEffects).flatMap(name => {

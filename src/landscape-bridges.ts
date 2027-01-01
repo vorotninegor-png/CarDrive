@@ -121,6 +121,16 @@ export function landscapeBridges(network: Network, kinds: readonly Kind[], surfa
   geometry.setIndex(triangles);
   geometry.computeVertexNormals();
   const material = new MeshStandardMaterial({ roughness:.92,side:DoubleSide,vertexColors:true });
+  material.onBeforeCompile = shader => {
+    shader.vertexShader = 'varying vec3 pier;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\npier=position;');
+    shader.fragmentShader = 'varying vec3 pier;\n'+shader.fragmentShader.replace('#include <color_fragment>',`
+      #include <color_fragment>
+      float seam = abs(fract(pier.y*.47)-.5);
+      float stains = sin(31.*pier.x+23.*pier.z+sin(pier.y*.94));
+      diffuseColor.rgb *= (.76+.24*smoothstep(0.,.02,seam))*(.97+.045*stains);
+    `);
+  };
   const mesh = new Mesh(geometry,material);
   mesh.receiveShadow = true;
   mesh.castShadow = true;

@@ -1,6 +1,6 @@
 
 import { worldAudio } from './world-audio';
-import { clearance as decorClearance, decorNames, defaults, parseWorld, randomWorld, themes, worldEffects, worldPresets, type WorldEffect, type Decoration } from './world-layout';
+import { clearance as decorClearance, decorNames, defaults, parseWorld, graphicsLevels, type GraphicsLevel, randomWorld, themes, worldEffects, worldPresets, type WorldEffect, type Decoration } from './world-layout';
 import { isTurnModule } from './track-shapes';
 import { autoClose, kinds, generatorPalette, editorPalette, MAX_PIECES, type Layout, type Piece } from './track';
 import { buildTrack, planTracks, trackSeed } from './generator';
@@ -764,6 +764,15 @@ function start() {
   let customDistance = savedWorld.distance !== undefined, customTextureDetail = savedWorld.textureDetail !== undefined;
   distance.oninput = () => { customDistance = true; };
   textureDetail.oninput = () => { customTextureDetail = true; };
+  const graphicControls = (Object.keys(graphicsLevels) as GraphicsLevel[]).map(key => {
+    const label = document.createElement('label'), select = document.createElement('select');
+    select.id = 'level-' + key;
+    select.replaceChildren(new Option('По пресету', ''), ...Object.entries(worldPresets).map(([id, name]) => new Option(name, id)));
+    select.value = savedWorld.levels?.[key] ?? '';
+    label.append(graphicsLevels[key], select);
+    find('world-effects-list').append(label);
+    return { key, select };
+  });
   const advancedEffects = (Object.entries(worldEffects) as [WorldEffect, string][]).map(([effect, title]) => {
     const label = document.createElement('label');
     const select = document.createElement('select');
@@ -780,6 +789,7 @@ function start() {
       terrain: terrain.valueAsNumber, time: time.value, weather: weather.value, quality: quality.value,
       distance: customDistance ? distance.valueAsNumber : undefined,
       textureDetail: customTextureDetail ? textureDetail.valueAsNumber : undefined,
+      levels: Object.fromEntries(graphicControls.filter(item => item.select.value).map(item => [item.key, item.select.value])),
       effects: Object.fromEntries(advancedEffects.filter(item => item.select.value)
         .map(item => [item.effect, item.select.value === 'on'])) }) ?? defaults;
     rememberSetting('world', JSON.stringify(values));

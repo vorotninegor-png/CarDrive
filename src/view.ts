@@ -1,6 +1,6 @@
 
 import {
-  ACESFilmicToneMapping, Box3, Quaternion, DoubleSide, Float32BufferAttribute, BoxGeometry, BufferGeometry, Color, CylinderGeometry, DirectionalLight,
+  ACESFilmicToneMapping, MeshDepthMaterial, RGBADepthPacking, Box3, Quaternion, DoubleSide, Float32BufferAttribute, BoxGeometry, BufferGeometry, Color, CylinderGeometry, DirectionalLight,
   CanvasTexture, FogExp2, GridHelper, Group, HemisphereLight, InstancedMesh, Line, LineSegments, LineBasicMaterial, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial,
   Object3D, NeutralToneMapping, PCFShadowMap, PerspectiveCamera, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, TOUCH, Vector2, Vector3, WebGLRenderer,
 } from 'three';
@@ -8,12 +8,14 @@ import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { resolveTheme, worldEffect, worldTier } from './world-layout';
+import { raceCar } from './race-car-view';
+import { sunCascades } from './sun-cascades';
+import { level, resolveTheme, worldEffect, worldTier } from './world-layout';
 import { environmentLight } from './environment-light';
 import { worldPost } from './world-post';
 import { grounded } from './terrain-field';
 import { skyView } from './sky-view';
-import { surfaceGrain } from './surface-texture';
+import { surfaceGrain, asphalt } from './surface-texture';
 import { worldView } from './world-view';
 import type { BoostPads } from './boost-pads';
 import { BOARD_SIZE, LEGACY_BOARD_SIZE } from './board';
@@ -26,16 +28,49 @@ import type { Course, Kind, Layout, Piece, TrackPoint } from './track';
 
 
 const deck = new BoxGeometry();
-const rail = new MeshStandardMaterial({ color: 0xcec8b8, metalness: .44, roughness: .32, side: DoubleSide });
+const rail = new MeshStandardMaterial({ color: 0xe3e2da, metalness: .78, roughness: .24, polygonOffset:true, polygonOffsetFactor:-1, polygonOffsetUnits:-1, side: DoubleSide });
+// Shadow pass only. Rasterise the underside so coplanar receivers do not shadow themselves.
+const deckShadow = new MeshDepthMaterial({depthPacking:RGBADepthPacking,side:DoubleSide});
+deckShadow.onBeforeCompile=shader=>{
+  shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',
+    '#include <begin_vertex>\ntransformed -= normal * '+DECK_DEPTH.toFixed(4)+';');
+};
 const slotMaterial = new MeshStandardMaterial({ color: 0x0b0d10, roughness: .86, side: DoubleSide });
 const curbMaterial = new MeshStandardMaterial({ roughness: .6, vertexColors: true, side: DoubleSide });
-const roadGrain = surfaceGrain(582101, .66);
+const roadGrain = asphalt();
 const decking = new MeshStandardMaterial({ roughness: .90, roughnessMap: roadGrain, metalness: .08, vertexColors: true, side: DoubleSide });
-const vergeMaterial = new MeshStandardMaterial({ color: 0x918a7a, side: DoubleSide, roughness: .96, bumpMap: roadGrain, bumpScale: .024 });
+const vergeMaterial = new MeshStandardMaterial({ map: roadGrain, color: 0xb68a6c, side: DoubleSide, roughness: .96, bumpMap: roadGrain, bumpScale: .024 });
 const detailedDecking = decking.clone();
 detailedDecking.bumpMap = roadGrain;
-detailedDecking.bumpScale = .014;
+detailedDecking.bumpScale = .009;
+const rainFilm = {value:0};
+for(const surface of [decking,detailedDecking]){
+  surface.onBeforeCompile = shader => {
+    shader.uniforms.rainFilm=rainFilm;
+    shader.fragmentShader='uniform float rainFilm;\n'+shader.fragmentShader.replace('#include <roughnessmap_fragment>', `
+      #include <roughnessmap_fragment>
+      vec2 st = vRoughnessMapUv;
+      vec4 aggregate = texture2D(roughnessMap,st);
+      float wear = sin(st.x*23.+.26*sin(st.y*5.))*.5+.5;
+      float pool = sin(st.y*2.1+sin(st.x*11.))*sin(st.x*8.+st.y*.5);
+      float wet = rainFilm*smoothstep(-1.1,.54,pool+.24*wear);
+      diffuseColor.rgb *= (.73+.59*aggregate.r)*(.61+.39*aggregate.b)*(.94+.11*wear)*(1.-wet*.37);
+      roughnessFactor = mix(roughnessFactor,.12,wet);
+    `);
+  };
+}
+
 const tunnelShell = new MeshStandardMaterial({ color: 0x41546c, roughness: .69, side: DoubleSide });
+tunnelShell.onBeforeCompile=shader=>{
+  shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`
+    #include <color_fragment>
+    float joint = abs(fract(vMapUv.y)-.5);
+    float strip = smoothstep(.90,.93,abs(sin(vMapUv.x*3.14159)));
+    diffuseColor.rgb *= .68+.32*smoothstep(.0,.025,joint);
+    totalEmissiveRadiance += vec3(.72,.88,1.)*strip*smoothstep(.15,.17,joint);
+  `);
+};
+tunnelShell.map=roadGrain;
 const sleepers = new MeshStandardMaterial({ color: 0x292b2d, roughness: .78, side: DoubleSide });
 export const elementColors: Partial<Record<Kind, number>> = {
   straight: 0x16616e, turn: 0x267e88, climb: 0x4b76cb, descent: 0x4b76cb,
@@ -51,43 +86,6 @@ function dispose(root: Group) {
   root.removeFromParent();
 }
 
-function toy(color = carColors[0]) {
-  const car = new Group();
-  const paint = new MeshStandardMaterial({ color, metalness: .22, roughness: .32 });
-  const dark = new MeshStandardMaterial({ color: 0x111e31, roughness: .63 });
-  const glass = new MeshStandardMaterial({ color: 0x2e678c, metalness: .34, roughness: .2 });
-  const lights = new MeshStandardMaterial({ color: 0xd2f4ff, emissive: 0x6edaff, emissiveIntensity: .4 });
-  const tails = new MeshStandardMaterial({ color: 0xd80b24, emissive: 0xff1739, emissiveIntensity: .28 });
-  function box(w: number, h: number, d: number, x: number, y: number, z: number, material: MeshStandardMaterial) {
-    const mesh = new Mesh(new BoxGeometry(w, h, d), material);
-    mesh.position.set(x, y, z);
-    car.add(mesh);
-    return mesh;
-  }
-  box(1.19, .23, 2.17, 0, .18, 0, paint);
-  box(1.03, .18, .71, 0, .28, .65, paint);
-  box(.86, .32, .88, 0, .412, -.16, glass);
-  box(.82, .07, .55, 0, .59, -.19, paint);
-  box(1.16, .09, .31, 0, .35, -.95, dark);
-  box(.36, .045, .78, 0, .395, .67, lights);
-  const wheels: Group[] = [];
-  for (const x of [-.56, .56]) {
-    box(.29, .065, .05, x * .7, .27, 1.095, lights);
-    box(.25, .065, .05, x * .76, .24, -1.093, tails);
-    for (const z of [-.66, .62]) {
-      const wheel = new Group();
-      const tire = new Mesh(new CylinderGeometry(.25, .25, .21, 18).rotateZ(Math.PI / 2), dark);
-      const hub = new Mesh(new CylinderGeometry(.115, .115, .224, 14).rotateZ(Math.PI / 2), rail);
-      const spoke = new Mesh(new BoxGeometry(.028, .178, .038), dark);
-      spoke.position.x = Math.sign(x) * .116;
-      wheel.position.set(x, .176, z);
-      wheel.add(tire, hub, spoke);
-      car.add(wheel);
-      wheels.push(wheel);
-    }
-  }
-  return { car, wheels, tails, paint };
-}
 
 export function view(host: HTMLElement) {
   const renderer = new WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
@@ -118,7 +116,7 @@ export function view(host: HTMLElement) {
         for (const attribute of attributes ?? []) total += attribute.array.byteLength;
       }
     }
-    if (renderer.info.memory.textures > 4) total += 15 * 1024 ** 2; // The three shared material atlases with mipmaps.
+    if (renderer.info.memory.textures > 4) total += 7.2 * 1024 ** 2; // Packed preview and full-resolution atlases with mipmaps.
     const { triangles, calls } = renderer.info.render;
     diagnostics.textContent = [
       `${Math.round(1 / Math.max(dt,.001))} FPS · ${(dt*1000).toFixed(1)} мс`,
@@ -183,6 +181,7 @@ export function view(host: HTMLElement) {
   const cool = new Color(0xbdd7fa), warm = new Color(0xf6c29f);
   const environment = environmentLight(renderer);
   scene.add(key, rim, hemisphere);
+  const cascades = sunCascades(scene,key);
   const camera = new PerspectiveCamera(63, 1, .045, 900);
   const post = worldPost(renderer, scene, camera);
   const splitCameras = Array.from({ length: 4 }, () => new PerspectiveCamera(63, 1, .045, 710));
@@ -194,13 +193,11 @@ export function view(host: HTMLElement) {
   orbit.touches.TWO = TOUCH.DOLLY_PAN;
   orbit.dampingFactor = .13;
   orbit.maxDistance = 30000;
-  const model = toy();
-  const opponents = carColors.slice(1).map(color => toy(color));
+  const model = raceCar(carColors[0]);
+  const opponents = carColors.slice(1).map(color => raceCar(color));
   const models = [model, ...opponents];
   scene.add(model.car, ...opponents.map(toy => toy.car));
-  for (const vehicle of [model, ...opponents]) vehicle.car.traverse(part => {
-    if (part instanceof Mesh) { part.castShadow = true; part.receiveShadow = true; }
-  });
+
   const raycaster = new Raycaster();
   const pointer = new Vector2();
   const selectorGeometry = new BufferGeometry();
@@ -262,6 +259,7 @@ export function view(host: HTMLElement) {
     const shoulders = { positions: [] as number[], indices: [] as number[] };
     const surfaces = { positions: [] as number[], colors: [] as number[], indices: [] as number[] };
     const guides = { positions: [] as number[], indices: [] as number[] };
+    const deckUv:number[]=[], casingUv:number[]=[];
     const casing = { positions: [] as number[], indices: [] as number[] };
     const slot = { positions: [] as number[], indices: [] as number[] };
     const edges = { positions: [] as number[], colors: [] as number[], indices: [] as number[] };
@@ -273,6 +271,7 @@ export function view(host: HTMLElement) {
       for (const point of [a, b]) for (const sign of [-1, 1]) {
         previous.copy(point.position).addScaledVector(point.right, offset + sign * width / 2).addScaledVector(point.up, height);
         target.positions.push(previous.x, previous.y, previous.z);
+        if (target === surfaces) deckUv.push((offset+sign*width/2)/3.4,point.s/3.4);
       }
       target.indices.push(first, first + 2, first + 1, first + 1, first + 2, first + 3);
     }
@@ -287,6 +286,7 @@ export function view(host: HTMLElement) {
         for (const point of [a, b]) for (const [offset, height] of [[-wall, -.05], [-wall, 1.18], [-wall * .76, 1.58], [wall * .76, 1.58], [wall, 1.18], [wall, -.05]]) {
           previous.copy(point.position).addScaledVector(point.right, offset).addScaledVector(point.up, height);
           casing.positions.push(previous.x, previous.y, previous.z);
+          casingUv.push(height > 1.5 ? (.5*offset/wall) : 0,point.s/6);
         }
         for (let n = 0; n < 5; n++) casing.indices.push(first+n, first+n+6, first+n+1, first+n+1, first+n+6, first+n+7);
       }
@@ -378,12 +378,7 @@ export function view(host: HTMLElement) {
     const floor = new BufferGeometry();
     floor.setAttribute('position', new Float32BufferAttribute(surfaces.positions, 3));
     floor.setAttribute('color', new Float32BufferAttribute(surfaces.colors, 3));
-    const uv = new Float32Array(surfaces.positions.length / 3 * 2);
-    for (let i = 0; i < surfaces.positions.length; i += 3) {
-      uv[i / 3 * 2] = surfaces.positions[i] / 3.4;
-      uv[i / 3 * 2 + 1] = (surfaces.positions[i + 2] + .4 * surfaces.positions[i + 1]) / 3.4;
-    }
-    floor.setAttribute('uv', new Float32BufferAttribute(uv, 2));
+    floor.setAttribute('uv', new Float32BufferAttribute(deckUv, 2));
     floor.setIndex(surfaces.indices);
     floor.computeVertexNormals();
     const strips = new BufferGeometry();
@@ -393,8 +388,11 @@ export function view(host: HTMLElement) {
     const road = new Mesh(floor, detailed ? detailedDecking : decking);
     road.receiveShadow = true;
     road.castShadow = detailed;
+    road.customDepthMaterial = deckShadow;
     road.userData.segment = { from: chunk.from, stride };
-    group.add(road, new Mesh(strips, rail));
+    const metal = new Mesh(strips, rail);
+    metal.receiveShadow = true;
+    group.add(road, metal);
     for (const [shape, material] of [[fascia, sleepers], [slot, slotMaterial], [edges, curbMaterial], [shoulders, vergeMaterial]] as const) {
       if (!shape.indices.length) continue;
       const geometry = new BufferGeometry();
@@ -412,14 +410,18 @@ export function view(host: HTMLElement) {
       geometry.computeVertexNormals();
       const mesh = new Mesh(geometry, material);
       mesh.receiveShadow = shape === shoulders;
+      mesh.castShadow = detailed && shape === fascia;
       group.add(mesh);
     }
     if (casing.indices.length) {
       const canopy = new BufferGeometry();
       canopy.setAttribute('position', new Float32BufferAttribute(casing.positions, 3));
+      canopy.setAttribute('uv',new Float32BufferAttribute(casingUv,2));
       canopy.setIndex(casing.indices);
       canopy.computeVertexNormals();
-      group.add(new Mesh(canopy, tunnelShell));
+      const arch=new Mesh(canopy,tunnelShell);
+      arch.castShadow = detailed;
+      group.add(arch);
     }
     if (detailed && instance) { ties.count = instance; group.add(ties); }
     const structure = [];
@@ -434,6 +436,8 @@ export function view(host: HTMLElement) {
         matrix.compose(part.center, part.rotation, part.size);
         columns.setMatrixAt(i, matrix);
       }
+      columns.receiveShadow=true;
+      columns.castShadow=detailed;
       group.add(columns);
     }
     scene.add(group);
@@ -636,6 +640,7 @@ export function view(host: HTMLElement) {
   }
 
   let lastOrbitDistance = Infinity;
+  let shadowRecovery = 0;
   function frame(driver: VisualDriver, dt: number, braking: boolean, rivals: VisualDriver[] = [],
     split?: { modes: readonly ('first' | 'chase')[]; colors: readonly number[] }) {
     if (!course) return;
@@ -647,7 +652,8 @@ export function view(host: HTMLElement) {
     if (renderer.domElement.dataset.landscape !== landscapeStatus) renderer.domElement.dataset.landscape = landscapeStatus;
     const ahead = mode === 'free' && !split ? [] : activeCameras.map(view =>
       view.getWorldDirection(new Vector3()).multiplyScalar(118).add(view.position));
-    const time = world.frame(camera.position, dt, layout, overview, worldEffects, positions, frameAverage, ahead);
+    const panoramic = mode === 'free' && !split && lastOrbitDistance > 430;
+    const time = world.frame(camera.position, dt, layout, panoramic, worldEffects, positions, frameAverage, ahead);
     const settings = layout.world;
     const tier = worldTier(settings?.quality);
     const landscape = Boolean(settings && settings.theme !== 'empty');
@@ -655,6 +661,7 @@ export function view(host: HTMLElement) {
     const sunset = settings?.time === 'sunset';
     const sunlight = cycle ? .06 + .94 * Math.max(0, .22 + .78 * Math.cos(time / 24))
       : settings?.time === 'night' ? .07 : sunset ? .57 : 1;
+    rainFilm.value = settings?.weather==='rain' && worldEffects ? 1 : 0;
     const foggy = worldEffects && settings?.weather === 'fog';
     const weather = settings?.weather === 'rain' || settings?.weather === 'snow' ? .71 : 1;
     const elevation = sunset ? .17 : sunlight < .17 ? .14 : .29 + sunlight * .49;
@@ -662,21 +669,27 @@ export function view(host: HTMLElement) {
     sunDirection.set(-Math.cos(azimuth), elevation, Math.sin(azimuth)).normalize();
     const dusk = sunset || cycle && sunlight < .65 && sunlight > .20;
     key.color.copy(landscape && dusk ? warmSun : whiteSun);
-    key.intensity = landscape ? (.15 + 2.18 * sunlight) * weather : 2.4;
+    key.intensity = landscape ? (.12 + 2.82 * sunlight) * weather * (foggy ? .52 : 1) : 2.4;
     hemisphere.color.copy(landscape ? dusk ? warm : cool : whiteSun);
-    hemisphere.intensity = landscape ? (.24 + sunlight * .85) * (.79 + weather * .21) : 1.65;
+    hemisphere.intensity = landscape ? (.32 + sunlight * 1.04) * (1.28 - weather * .28) : 1.65;
     rim.intensity = landscape ? .14 + sunlight * .19 : .65;
     if (landscape) ambience.copy(nightSky).lerp(dusk ? duskSky : daySky, Math.min(1, sunlight * 1.27));
     else ambience.setHex(0x73716f);
+    if (landscape && (weather < 1 || foggy)) ambience.lerp(cool, foggy ? .64 : .42).multiplyScalar(.85);
     (scene.background as Color).copy(ambience);
     mist.color.copy(ambience);
-    if (landscape && tier >= 2 && !split && worldEffects) {
+    if (landscape && level(settings,'reflectionDetail') >= 2 && worldEffects) {
       scene.environment = environment(sunlight);
-      scene.environmentIntensity = .43;
+      scene.environmentIntensity = .28 + .38 * sunlight;
     } else scene.environment = null;
     const tone = worldEffect(settings, 'filmic') ? ACESFilmicToneMapping : NeutralToneMapping;
     if (tone !== previousTone) { renderer.toneMapping = tone; previousTone = tone; }
-    renderer.toneMappingExposure = landscape && worldEffect(settings, 'grading') ? (dusk ? 1.24 : .99 + sunlight * .11) : 1.12;
+    const running = driver.course;
+    const i = running.points.length > 1 ? pointIndex(running, driver.distance) : 0;
+    const inTunnel = layout.pieces[running.points[i]?.piece]?.kind === 'tunnel';
+    const exposure = landscape && worldEffect(settings, 'grading')
+      ? (1.02 + (1-sunlight)*.46 + (1-weather)*.22) * (inTunnel ? 1.57 : 1) : 1.12;
+    renderer.toneMappingExposure += (exposure-renderer.toneMappingExposure)*(1-Math.exp(-dt*2.8));
     if (dt > 0) frameAverage += (dt - frameAverage) * .045;
     if (automatic && scale === null && dt > 0) {
       if (++qualityFrames >= 105) {
@@ -686,8 +699,6 @@ export function view(host: HTMLElement) {
         if (target !== autoScale) { autoScale = target; size(); }
       }
     }
-    const running = driver.course;
-    const i = running.points.length > 1 ? pointIndex(running, driver.distance) : 0;
     const p: TrackPoint | undefined = running.points[i];
     if (p) {
       const q = running.points[i + 1] ?? p;
@@ -712,7 +723,9 @@ export function view(host: HTMLElement) {
         model.car.position.addScaledVector(up, .72 * Math.sin(angle / 2));
       }
       for (const wheel of model.wheels) wheel.rotation.x = driver.distance / .25;
-      model.tails.emissiveIntensity = braking ? 2 : .28;
+      model.tails.emissiveIntensity = braking ? 4.7 : .55;
+      model.contact.visible = !driver.jumping && driver.state !== 'crashed';
+      model.lights.emissiveIntensity = 1.6 + 2*(1-sunlight);
       model.car.visible = mode !== 'first' && !overview;
       if (mode !== 'free') {
         const first = mode === 'first';
@@ -747,7 +760,9 @@ export function view(host: HTMLElement) {
         toy.car.rotateZ(angle);
         toy.car.position.addScaledVector(toy.car.up, .72 * Math.sin(angle / 2));
       }
-      toy.tails.emissiveIntensity = rival.braking ? 2 : .28;
+      toy.tails.emissiveIntensity = rival.braking ? 4.7 : .55;
+      toy.contact.visible = !rival.jumping && rival.state !== 'crashed';
+      toy.lights.emissiveIntensity = model.lights.emissiveIntensity;
       for (const wheel of toy.wheels) wheel.rotation.x = rival.distance / .25;
     }
     if (split) {
@@ -803,22 +818,19 @@ export function view(host: HTMLElement) {
       }
       chunk.low.visible = visible && !high;
     }
-    const dynamicShadows = Boolean(!split && landscape && worldEffects && !overview && detail && !mobile && sunlight > .25
-      && worldEffect(settings, 'shadows') && frameAverage < .045);
+    if (frameAverage > .051) shadowRecovery = 100;
+    else if (shadowRecovery > 0 && frameAverage < .036) shadowRecovery--;
+    const dynamicShadows = Boolean(!split && landscape && worldEffects && !panoramic && detail && !mobile && sunlight > .20
+      && worldEffect(settings, 'shadows') && !shadowRecovery);
     renderer.shadowMap.enabled = dynamicShadows;
-    key.castShadow = dynamicShadows;
-    key.position.copy(sunDirection).multiplyScalar(77);
-    if (dynamicShadows) {
-      key.target.position.set(Math.round(camera.position.x * 4) / 4, camera.position.y - 2, Math.round(camera.position.z * 4) / 4);
-      key.position.add(key.target.position);
-    } else key.target.position.set(0, 0, 0);
+    cascades(camera.position,sunDirection,level(settings, 'shadowDetail'),dynamicShadows);
     sky.mesh.visible = landscape;
     const clouds = landscape && worldEffects && worldEffect(settings, 'clouds');
-    if (sky.mesh.visible) sky.frame(camera.position, sunlight, time, ambience, clouds, sunDirection, foggy);
-    world.light(positions, { direction: sunDirection, sky: ambience, daylight: sunlight, time }, frameAverage, mode === 'free', worldEffects);
+    if (sky.mesh.visible) sky.frame(camera.position, sunlight, time, ambience, clouds, sunDirection, foggy, level(settings,'cloudDetail'), weather);
+    world.light(positions, { direction: sunDirection, sky: ambience, daylight: sunlight, time }, frameAverage, panoramic, worldEffects);
     if (!diagnostics.hidden) renderer.info.reset();
     if (!split) {
-      if (!(settings && landscape && worldEffects && !mobile && post.render(settings, overview, frameAverage, ('speed' in driver && typeof driver.speed === 'number' && driver.speed > 5)))) {
+      if (!(settings && landscape && worldEffects && !mobile && post.render(settings, panoramic, frameAverage, ('speed' in driver && typeof driver.speed === 'number' && driver.speed > 5)))) {
         renderer.render(scene, camera);
       }
       showDiagnostics(performance.now(), frameAverage);
@@ -839,7 +851,7 @@ export function view(host: HTMLElement) {
       renderer.setViewport(x, y, width, height);
       renderer.setScissor(x, y, width, height);
       models[index].car.visible = split.modes[index] !== 'first';
-      if (sky.mesh.visible) sky.frame(view.position, sunlight, time, ambience, clouds, sunDirection, foggy);
+      if (sky.mesh.visible) sky.frame(view.position, sunlight, time, ambience, clouds, sunDirection, foggy, level(settings,'cloudDetail'), weather);
       world.weather(view.position, layout, worldEffects);
       renderer.render(scene, view);
       models[index].car.visible = true;

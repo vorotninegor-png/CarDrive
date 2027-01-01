@@ -54,7 +54,7 @@ export function worldPost(renderer: WebGLRenderer, scene: Scene, camera: Perspec
           ao.minDistance = .001;
           ao.maxDistance = .075;
         }
-        pipeline.addPass(ao);
+        if (!enabled[5]) pipeline.addPass(ao);
       }
       if (enabled[1]) {
         if (!bokeh) bokeh = new BokehPass(scene, camera, { focus: 22, aperture: .00035, maxblur: .006 });
@@ -71,7 +71,7 @@ export function worldPost(renderer: WebGLRenderer, scene: Scene, camera: Perspec
           reflection.maxDistance = 32;
           reflection.thickness = .20;
         }
-        pipeline.addPass(reflection);
+        pipeline.insertPass(reflection, 1);
       }
       if (enabled[3]) {
         if (!bloom) bloom = new UnrealBloomPass(new Vector2(640, 360), .24, .26, 1.26);
@@ -84,7 +84,7 @@ export function worldPost(renderer: WebGLRenderer, scene: Scene, camera: Perspec
         pipeline.addPass(aa);
       }
     }
-    const ratio = renderer.getPixelRatio() * .84;
+    const ratio = renderer.getPixelRatio();
     renderer.getSize(size);
     if (width !== size.x || height !== size.y || resolution !== ratio) {
       width = size.x; height = size.y; resolution = ratio;
@@ -95,7 +95,7 @@ export function worldPost(renderer: WebGLRenderer, scene: Scene, camera: Perspec
       const selection = reflection.selects;
       selection.length = 0;
       scene.traverseVisible(object => {
-        if (object instanceof Mesh && object.userData.segment) selection.push(object);
+        if (object instanceof Mesh && (object.userData.reflective || (object.userData.segment && world.weather === 'rain'))) selection.push(object);
       });
     }
     if (aa) aa.uniforms.resolution.value.set(1 / (width * ratio), 1 / (height * ratio));
