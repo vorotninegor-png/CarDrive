@@ -296,3 +296,5 @@ dialog::backdrop { background: #050d18ad; }
   .local-hud { padding: .13rem .3rem; }
   #local-viewports[data-count="2"] .local-hud, .local-pane[data-seat="green"] .local-hud, .local-pane[data-seat="yellow"] .local-hud { top: 38px; }
 }
+
+.world-diagnostics { position: absolute; z-index: 4; left: 12px; bottom: 12px; max-width: min(390px, 85vw); pointer-events: none; white-space: pre-line; font: 12px/1.45 monospace; color: #eef7fc; background: #101d2bec; padding: 8px 11px; border-radius: 6px; }

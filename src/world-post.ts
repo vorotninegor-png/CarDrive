@@ -1,6 +1,7 @@
-import { PerspectiveCamera, Scene, Vector2, WebGLRenderer } from 'three';
+import { Mesh, PerspectiveCamera, Scene, Vector2, WebGLRenderer } from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { SSRPass } from 'three/addons/postprocessing/SSRPass.js';
 import { SSAOPass } from 'three/addons/postprocessing/SSAOPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
@@ -17,6 +18,7 @@ export function worldPost(renderer: WebGLRenderer, scene: Scene, camera: Perspec
   let aa: ShaderPass | undefined;
   let trail: AfterimagePass | undefined;
   let bokeh: BokehPass | undefined;
+  let reflection: SSRPass | undefined;
   const size = new Vector2();
   let width = 0, height = 0, resolution = 0;
   let signature: number[] = [];
@@ -33,6 +35,7 @@ export function worldPost(renderer: WebGLRenderer, scene: Scene, camera: Perspec
       worldEffect(world, 'motionBlur') && driving && canRender,
       worldEffect(world, 'bloom') && canRender,
       worldEffect(world, 'fxaa'),
+      worldEffect(world, 'ssr') && !overview && canRender,
     ];
     if (!enabled.some(Boolean)) return false;
     if (!composer) composer = new EffectComposer(renderer);
@@ -61,6 +64,15 @@ export function worldPost(renderer: WebGLRenderer, scene: Scene, camera: Perspec
         if (!trail) trail = new AfterimagePass(.82);
         pipeline.addPass(trail);
       }
+      if (enabled[5]) {
+        if (!reflection) {
+          reflection = new SSRPass({ renderer, scene, camera, width: 512, height: 288, selects: [], groundReflector: null });
+          reflection.opacity = .31;
+          reflection.maxDistance = 32;
+          reflection.thickness = .20;
+        }
+        pipeline.addPass(reflection);
+      }
       if (enabled[3]) {
         if (!bloom) bloom = new UnrealBloomPass(new Vector2(640, 360), .24, .26, 1.26);
         pipeline.addPass(bloom);
@@ -78,6 +90,13 @@ export function worldPost(renderer: WebGLRenderer, scene: Scene, camera: Perspec
       width = size.x; height = size.y; resolution = ratio;
       composer.setPixelRatio(ratio);
       composer.setSize(width, height);
+    }
+    if (reflection?.selects && enabled[5]) {
+      const selection = reflection.selects;
+      selection.length = 0;
+      scene.traverseVisible(object => {
+        if (object instanceof Mesh && object.userData.segment) selection.push(object);
+      });
     }
     if (aa) aa.uniforms.resolution.value.set(1 / (width * ratio), 1 / (height * ratio));
     composer.render(Math.min(.05, frameTime));

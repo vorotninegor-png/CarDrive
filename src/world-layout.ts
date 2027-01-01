@@ -12,7 +12,8 @@ export const worldPresets = { minimum: 'Минимальное', low: 'Низк�
 export type WorldQuality = keyof typeof worldPresets;
 export const worldEffects = { shadows: 'Динамические тени', reflections: 'Отражения на воде', waves: 'Волны и течение', clouds: 'Облака',
   ao: 'Контактное затенение SSAO', bloom: 'Мягкое свечение', fxaa: 'Сглаживание FXAA', grading: 'Цветокоррекция',
-  motionBlur: 'Размытие движения', depthOfField: 'Глубина резкости' } as const;
+  motionBlur: 'Размытие движения', depthOfField: 'Глубина резкости', ssr: 'Экранные отражения SSR',
+  filmic: 'Тональная компрессия ACES' } as const;
 export type WorldEffect = keyof typeof worldEffects;
 export const worldTier = (quality: WorldQuality = 'high') => Object.keys(worldPresets).indexOf(quality);
 export interface WorldSettings {
@@ -27,7 +28,7 @@ export interface WorldSettings {
 export function worldEffect(world: WorldSettings | undefined, effect: WorldEffect) {
   const tier = worldTier(world?.quality);
   const automatic = { shadows: tier >= 3, reflections: tier >= 4, waves: tier > 0, clouds: tier >= 2,
-    ao: tier >= 5, bloom: tier >= 4, fxaa: tier >= 4, grading: tier >= 3, motionBlur: false, depthOfField: false };
+    ao: tier >= 5, bloom: tier >= 4, fxaa: tier >= 4, grading: tier >= 3, motionBlur: false, depthOfField: false, ssr: false, filmic: true };
   return world?.effects?.[effect] ?? automatic[effect];
 }
 export const defaults: WorldSettings = { theme: 'empty', seed: '', density: 55, foliage: 65, terrain: 45,
@@ -35,7 +36,7 @@ export const defaults: WorldSettings = { theme: 'empty', seed: '', density: 55, 
 
 export const decorNames = {
   tree: 'Лиственное дерево', pine: 'Хвойное дерево', bush: 'Куст', grass: 'Трава', flower: 'Цветы',
-  rock: 'Камень', ridge: 'Скала', reeds: 'Камыши', pond: 'Водоём', building: 'Здание', factory: 'Цех',
+  rock: 'Камень', ridge: 'Скала', reeds: 'Камыши', fern: 'Папоротник', pond: 'Водоём', building: 'Здание', factory: 'Цех',
   pit: 'Зона пит-лейна', garage: 'Пит-гараж', tower: 'Судейская башня', marshal: 'Маршал', flag: 'Флаг', sign: 'Указатель',
   cones: 'Конусы', containers: 'Контейнеры', falls: 'Водопад',
   stand: 'Трибуна', fence: 'Ограждение', lamp: 'Фонарь', banner: 'Баннер', tyres: 'Защитные шины',
@@ -44,7 +45,7 @@ export type DecorKind = keyof typeof decorNames;
 export type Decoration = { kind: DecorKind; x: number; z: number; angle: number; scale: number };
 const size: Record<DecorKind, number> = { tree: 2.6, pine: 2.5, bush: 1.4, grass: .5, flower: .5, rock: 1.5,
   pit: 12, garage: 9, tower: 4, marshal: 1, flag: 2, sign: 2, cones: 3, containers: 7, falls: 8,
-  ridge: 8, reeds: .7, pond: 13, building: 6, factory: 8, stand: 10, fence: 3, lamp: 1.3, banner: 3.2, tyres: 1 };
+  ridge: 8, reeds: .7, fern: 1.2, pond: 13, building: 6, factory: 8, stand: 10, fence: 3, lamp: 1.3, banner: 3.2, tyres: 1 };
 const boardHalf = BOARD_SIZE / 2;
 const cell = 12;
 const key = (x: number, z: number) => Math.floor(x / cell) + ':' + Math.floor(z / cell);
@@ -89,11 +90,11 @@ const collections: Record<Exclude<Theme, 'empty' | 'random'>, DecorKind[]> = {
   plains: ['grass', 'grass', 'flower', 'tree', 'bush', 'pond', 'rock'],
   coast: ['grass', 'bush', 'rock', 'pond', 'tree'],
   desert: ['rock', 'rock', 'ridge', 'bush', 'grass'],
-  tropical: ['tree', 'tree', 'bush', 'bush', 'grass', 'flower', 'rock', 'pond'],
+  tropical: ['tree', 'tree', 'bush', 'bush', 'fern', 'grass', 'flower', 'rock', 'pond'],
   industrial: ['factory', 'containers', 'containers', 'building', 'fence', 'tyres', 'lamp', 'sign'],
-  forest: ['tree', 'tree', 'pine', 'bush', 'grass', 'flower', 'rock', 'pond', 'falls'],
+  forest: ['tree', 'tree', 'pine', 'bush', 'fern', 'grass', 'flower', 'rock', 'pond', 'falls'],
 };
-const plants = new Set<DecorKind>(['tree', 'pine', 'bush', 'grass', 'flower', 'reeds']);
+const plants = new Set<DecorKind>(['tree', 'pine', 'bush', 'grass', 'flower', 'reeds', 'fern']);
 export function worldObjects(network: Network, options: WorldSettings, board: [number, number] = [0, 0]) {
   const rng = randomWorld(options.seed);
   const variants = Object.keys(collections) as (keyof typeof collections)[];

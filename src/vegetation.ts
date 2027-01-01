@@ -69,13 +69,13 @@ function hardwood(variant: number, lite: boolean) {
   }
   return { wood: combine(parts), leaves: combine(crown) };
 }
-function conifer(lite: boolean) {
+function conifer(lite: boolean, fir = false) {
   const parts = [colored(branch(point(0, 0, 0), point(0, 7.3, 0), .23, .09, lite ? 5 : 8), 0xa07959, .61)];
   const crown: BufferGeometry[] = [];
   const layers = lite ? 4 : 8;
   for (let i = 0; i < layers; i++) {
-    const t = i / layers, height = 1.7 + t * 5.52, width = (1 - t * .84) * 2.18;
-    const geometry = new ConeGeometry(width, 2.05 - t * .54, lite ? 6 : 12).translate(0, height, 0);
+    const t = i / layers, height = 1.7 + t * 5.52, width = (1 - t * (fir ? .91 : .84)) * (fir ? 1.69 : 2.18);
+    const geometry = new ConeGeometry(width, (fir ? 1.69 : 2.05) - t * .54, lite ? 6 : 12).translate(0, height, 0);
     geometry.rotateY(i * .83);
     crown.push(colored(geometry, i % 2 ? 0x92ad7e : 0x779777, .54));
     if (!lite && i < 6) for (let j = 0; j < 5; j++) {
@@ -113,15 +113,71 @@ function tuft(reed = false) {
   return colored(geo, reed ? 0xbfc58c : 0xc4d37e, .46);
 }
 
+function rockFace(variant: number, height: number) {
+  const edges = 19, layers = 12;
+  const points: number[] = [], indices: number[] = [];
+  const random = randomWorld('rock-face:' + variant);
+  const lobes = Array.from({ length: edges }, () => .78 + random() * .42);
+  for (let ring = 0; ring <= layers; ring++) {
+    const t = ring / layers;
+    const profile = ring === layers ? .27 : 1 - t * .42 + Math.sin(t * 11) * .096;
+    for (let side = 0; side < edges; side++) {
+      const angle = side / edges * Math.PI * 2;
+      const stratum = .1 * Math.sin(ring * 1.56 + Math.cos(angle * 2.2));
+      const fracture = side === 3 || side === 11 ? .80 : 1;
+      const width = (profile * lobes[side] + stratum) * fracture;
+      const y = t * height + Math.sin(angle + t) * .28 + (random() - .5) * .25;
+      points.push(Math.cos(angle)*width*1.52+t*.42, y-.34, Math.sin(angle)*width-t*.27);
+      if (ring) {
+        const a = (ring - 1) * edges + side, b = (ring - 1) * edges + (side + 1) % edges;
+        indices.push(a,b,a+edges,b,b+edges,a+edges);
+      }
+    }
+  }
+  const cap = points.length / 3;
+  points.push(.42,height-.37,-.29);
+  for (let side = 0; side < edges; side++) indices.push(layers*edges+side,layers*edges+(side+1)%edges,cap);
+  const mesh = new BufferGeometry();
+  mesh.setAttribute('position', new Float32BufferAttribute(points, 3));
+  mesh.setIndex(indices);
+  mesh.computeVertexNormals();
+  return colored(mesh, 0xbfbaae, .52);
+}
+
+function fern() {
+  const random = randomWorld('fern');
+  const positions: number[] = [], indices: number[] = [];
+  for (let f = 0; f < 8; f++) {
+    const angle = f * 2.40, x = Math.cos(angle), z = Math.sin(angle);
+    const length = .64 + random()*.58;
+    for (let i = 1; i < 10; i++) {
+      const t = i / 10;
+      const height = Math.sin(Math.PI * t * .79) * .72;
+      const extension = Math.sin(Math.PI*t)*.20;
+      const d = t*length;
+      const first = positions.length/3;
+      positions.push(x*d,height,z*d,x*(d+.15)-z*extension,height-.024,z*(d+.15)+x*extension,
+        x*(d+.10),height+.031,z*(d+.10),x*(d+.15)+z*extension,height-.024,z*(d+.15)-x*extension);
+      indices.push(first,first+1,first+2,first,first+2,first+3);
+    }
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return colored(geometry, 0xb9c881, .51);
+}
+
 export function naturalShapes() {
   const oak = hardwood(0, false), birch = hardwood(1, false), lowTree = hardwood(0, true);
-  const pine = conifer(false), lowPine = conifer(true);
+  const pine = conifer(false), lowPine = conifer(true), fir = conifer(false,true);
   const shrub = combine([[-.48, .50, 0], [.45, .46, .22], [0, .74, -.12], [.12, .39, .46]]
     .map(([x, y, z], i) => colored(cluster(point(x, y, z), .74, .55, .66, 'bush:' + i, 1), 0xb5c77e, .52)));
   const rock = colored(cluster(point(0, .46, 0), 1.1, .9, .92, 'rock', 1), 0xc1b8ae, .62);
-  const outcrop = combine([[-.5, 1.3, .7], [.12, 1.8, -.37], [1.32, .40, .1]].map(([x, y, z], i) =>
-    colored(cluster(point(x, y, z), 1.4, 1.5 - i * .18, 1.24, String(i), 1).rotateZ(.27 + i * .11), 0xc1b8ae, .60)));
+  const outcrop = combine([rockFace(0,3.8),rockFace(1,2.7).rotateY(.73).translate(-.88,-.3,.52),
+    rockFace(2,2.14).rotateY(1.63).translate(1.14,-.27,-.55)]);
   return { oakWood: oak.wood, oakLeaves: oak.leaves, birchWood: birch.wood, birchLeaves: birch.leaves,
     lowWood: lowTree.wood, lowLeaves: lowTree.leaves, pineWood: pine.wood, pineLeaves: pine.leaves,
-    lowPineWood: lowPine.wood, lowPineLeaves: lowPine.leaves, shrub, rock, outcrop, blades: tuft(), reeds: tuft(true) };
+    lowPineWood: lowPine.wood, lowPineLeaves: lowPine.leaves, firWood: fir.wood, firLeaves: fir.leaves,
+    shrub, rock, outcrop, fern: fern(), blades: tuft(), reeds: tuft(true) };
 }

@@ -2,7 +2,7 @@
 import {
   ACESFilmicToneMapping, Box3, Quaternion, DoubleSide, Float32BufferAttribute, BoxGeometry, BufferGeometry, Color, CylinderGeometry, DirectionalLight,
   CanvasTexture, FogExp2, GridHelper, Group, HemisphereLight, InstancedMesh, Line, LineSegments, LineBasicMaterial, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial,
-  Object3D, PCFShadowMap, PerspectiveCamera, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, TOUCH, Vector2, Vector3, WebGLRenderer,
+  Object3D, NeutralToneMapping, PCFShadowMap, PerspectiveCamera, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, TOUCH, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
@@ -11,6 +11,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { worldEffect, worldTier } from './world-layout';
 import { environmentLight } from './environment-light';
 import { worldPost } from './world-post';
+import { grounded } from './terrain-field';
 import { skyView } from './sky-view';
 import { surfaceGrain } from './surface-texture';
 import { worldView } from './world-view';
@@ -30,6 +31,7 @@ const slotMaterial = new MeshStandardMaterial({ color: 0x0b0d10, roughness: .86,
 const curbMaterial = new MeshStandardMaterial({ roughness: .6, vertexColors: true, side: DoubleSide });
 const roadGrain = surfaceGrain(582101, .66);
 const decking = new MeshStandardMaterial({ roughness: .90, roughnessMap: roadGrain, metalness: .08, vertexColors: true, side: DoubleSide });
+const vergeMaterial = new MeshStandardMaterial({ color: 0x918a7a, side: DoubleSide, roughness: .96, bumpMap: roadGrain, bumpScale: .024 });
 const detailedDecking = decking.clone();
 detailedDecking.bumpMap = roadGrain;
 detailedDecking.bumpScale = .014;
@@ -93,6 +95,38 @@ export function view(host: HTMLElement) {
   renderer.toneMappingExposure = 1.18;
   renderer.domElement.setAttribute('aria-label', 'Трёхмерная трасса');
   host.append(renderer.domElement);
+  const diagnostics = document.createElement('output');
+  diagnostics.className = 'world-diagnostics';
+  diagnostics.hidden = true;
+  diagnostics.setAttribute('aria-label', 'Показатели рендера');
+  host.append(diagnostics);
+  let sampleAt = 0;
+  let previousTone: number = renderer.toneMapping;
+  function showDiagnostics(now: number, dt: number) {
+    if (diagnostics.hidden || now < sampleAt) return;
+    sampleAt = now + 380;
+    const { active, chunks, bytes } = world.stats();
+    const geometries = new Set<BufferGeometry>();
+    world.root.traverse(object => {
+      if (object instanceof Mesh && object.geometry) geometries.add(object.geometry);
+    });
+    let total = bytes;
+    for (const geometry of geometries) {
+      total += geometry.index?.array.byteLength ?? 0;
+      for (const attribute of Object.values(geometry.attributes)) total += attribute.array.byteLength;
+      for (const attributes of Object.values(geometry.morphAttributes)) {
+        for (const attribute of attributes ?? []) total += attribute.array.byteLength;
+      }
+    }
+    if (renderer.info.memory.textures > 4) total += 15 * 1024 ** 2; // The three shared material atlases with mipmaps.
+    const { triangles, calls } = renderer.info.render;
+    diagnostics.textContent = [
+      `${Math.round(1 / Math.max(dt,.001))} FPS · ${(dt*1000).toFixed(1)} мс`,
+      `Треугольники ${triangles.toLocaleString('ru-RU')} · вызовы ${calls}`,
+      `Инстансы ${active.toLocaleString('ru-RU')} · чанки ${chunks}`,
+      `Буферы и атласы мира ≈ ${(total/1024**2).toFixed(1)} МиБ`,
+    ].join('\n');
+  }
   const scene = new Scene();
   scene.background = new Color(0x73716f);
   const mist = new FogExp2(0x73716f, .002);
@@ -224,6 +258,8 @@ export function view(host: HTMLElement) {
     const segments = Math.ceil((chunk.to - chunk.from) / stride);
     const tieStride = detailed ? 5 : 1;
     const ties = new InstancedMesh(deck, sleepers, detailed ? Math.ceil(segments / tieStride) * network.count : 0);
+    const naturalRoad = layout.world && !['empty','industrial','city','circuit'].includes(layout.world.theme) && layout.world.terrain > 0;
+    const shoulders = { positions: [] as number[], indices: [] as number[] };
     const surfaces = { positions: [] as number[], colors: [] as number[], indices: [] as number[] };
     const guides = { positions: [] as number[], indices: [] as number[] };
     const casing = { positions: [] as number[], indices: [] as number[] };
@@ -259,7 +295,7 @@ export function view(host: HTMLElement) {
         const a = course.points[i], b = course.points[Math.min(i + stride, chunk.to)];
         const width = (network.count - 1) * LANE_SPACE + ROAD_HALF_WIDTH * 2;
         strip(a, b, 0, width, -.014, surfaces);
-        tint.setHex(network.problems.has(a.piece) ? 0xa5262d : 0x36373a);
+        tint.setHex(network.problems.has(a.piece) ? 0xa5262d : naturalRoad ? 0x666866 : 0x36373a);
         for (let n = 0; n < 4; n++) surfaces.colors.push(tint.r, tint.g, tint.b);
         for (const side of [-1, 1]) {
           strip(a, b, side * (width / 2 - .02), .045, .008, edges);
@@ -280,8 +316,21 @@ export function view(host: HTMLElement) {
         if (!flat) {
           strip(a, b, 0, ROAD_HALF_WIDTH * 2, -.014, surfaces);
           const invalid = network.problems.has(a.piece);
-          tint.setHex(invalid ? 0xa5262d : a.piece % 2 ? 0x313236 : 0x36373a);
+          tint.setHex(invalid ? 0xa5262d : naturalRoad ? 0x626461 : a.piece % 2 ? 0x313236 : 0x36373a);
           for (let n = 0; n < 4; n++) surfaces.colors.push(tint.r, tint.g, tint.b);
+        }
+        if (naturalRoad && !a.merged && a.up.y > .89 && b.up.y > .89 && grounded.has(kind) && !flat) {
+          for (const side of [-1, 1]) {
+            if (lane !== (side === -1 ? 0 : network.count - 1)) continue;
+            const first = shoulders.positions.length / 3;
+            for (const point of [a, b]) for (const edge of [0, 1]) {
+              const reach = 1.07 + Math.sin(point.position.x*.081 + point.position.z*.13)*.32;
+              previous.copy(point.position).addScaledVector(point.right, side * (ROAD_HALF_WIDTH + reach * edge))
+                .addScaledVector(point.up, -.07 - edge * .45);
+              shoulders.positions.push(previous.x, previous.y, previous.z);
+            }
+            shoulders.indices.push(first, first + 2, first + 1, first + 1, first + 2, first + 3);
+          }
         }
         if (detailed) strip(a, b, 0, .064, -.005, slot);
         for (const side of [-.09, .09]) strip(a, b, side, detailed ? .042 : .063, .003, guides);
@@ -346,14 +395,24 @@ export function view(host: HTMLElement) {
     road.castShadow = detailed;
     road.userData.segment = { from: chunk.from, stride };
     group.add(road, new Mesh(strips, rail));
-    for (const [shape, material] of [[fascia, sleepers], [slot, slotMaterial], [edges, curbMaterial]] as const) {
+    for (const [shape, material] of [[fascia, sleepers], [slot, slotMaterial], [edges, curbMaterial], [shoulders, vergeMaterial]] as const) {
       if (!shape.indices.length) continue;
       const geometry = new BufferGeometry();
       geometry.setAttribute('position', new Float32BufferAttribute(shape.positions, 3));
       if ('colors' in shape) geometry.setAttribute('color', new Float32BufferAttribute(shape.colors, 3));
+      if (shape === shoulders) {
+        const texture = new Float32Array(shape.positions.length / 3 * 2);
+        for (let i = 0; i < shape.positions.length; i += 3) {
+          texture[i / 3 * 2] = shape.positions[i] * .38;
+          texture[i / 3 * 2 + 1] = shape.positions[i + 2] * .38;
+        }
+        geometry.setAttribute('uv', new Float32BufferAttribute(texture, 2));
+      }
       geometry.setIndex(shape.indices);
       geometry.computeVertexNormals();
-      group.add(new Mesh(geometry, material));
+      const mesh = new Mesh(geometry, material);
+      mesh.receiveShadow = shape === shoulders;
+      group.add(mesh);
     }
     if (casing.indices.length) {
       const canopy = new BufferGeometry();
@@ -487,8 +546,8 @@ export function view(host: HTMLElement) {
     surface.visible = !!layout.board;
     contact.geometry.dispose();
     contact.geometry = new BufferGeometry();
-    contact.visible = !!layout.board;
-    if (layout.board) {
+    contact.visible = Boolean(layout.board && !environment.hasWorld);
+    if (contact.visible) {
       const vertices: number[] = [], faces: number[] = [];
       const half = network.count * LANE_SPACE * .5 + .35;
       let previous = -Infinity;
@@ -581,7 +640,9 @@ export function view(host: HTMLElement) {
     const positions = activeCameras.map(view => view.position);
     const landscapeStatus = world.ready ? 'ready' : 'loading';
     if (renderer.domElement.dataset.landscape !== landscapeStatus) renderer.domElement.dataset.landscape = landscapeStatus;
-    const time = world.frame(camera.position, dt, layout, overview, worldEffects, positions, frameAverage);
+    const ahead = mode === 'free' && !split ? [] : activeCameras.map(view =>
+      view.getWorldDirection(new Vector3()).multiplyScalar(118).add(view.position));
+    const time = world.frame(camera.position, dt, layout, overview, worldEffects, positions, frameAverage, ahead);
     const settings = layout.world;
     const tier = worldTier(settings?.quality);
     const landscape = Boolean(settings && settings.theme !== 'empty');
@@ -608,6 +669,8 @@ export function view(host: HTMLElement) {
       scene.environment = environment(sunlight);
       scene.environmentIntensity = .43;
     } else scene.environment = null;
+    const tone = worldEffect(settings, 'filmic') ? ACESFilmicToneMapping : NeutralToneMapping;
+    if (tone !== previousTone) { renderer.toneMapping = tone; previousTone = tone; }
     renderer.toneMappingExposure = landscape && worldEffect(settings, 'grading') ? (dusk ? 1.24 : .99 + sunlight * .11) : 1.12;
     if (dt > 0) frameAverage += (dt - frameAverage) * .045;
     if (automatic && scale === null && dt > 0) {
@@ -719,7 +782,7 @@ export function view(host: HTMLElement) {
       grid.position.y = Math.min(-.67, p.position.y - .67);
     }
     mist.density = landscape ? mode === 'free'
-      ? Math.min(foggy ? .007 : .0019, (foggy ? .89 : .32) / Math.max(1, lastOrbitDistance))
+      ? Math.min(foggy ? .007 : .0019, (foggy ? .89 : .24) / Math.max(1, lastOrbitDistance))
       : foggy ? .010 : settings?.weather === 'rain' ? .0042 : .0019
       : mode === 'free' ? Math.min(.002, .45 / Math.max(1, lastOrbitDistance)) : .0022;
     outline.visible = !layout.board && mode === 'free' && lastOrbitDistance > 550 && course.points.length > 1;
@@ -748,10 +811,12 @@ export function view(host: HTMLElement) {
     const clouds = landscape && worldEffects && worldEffect(settings, 'clouds');
     if (sky.mesh.visible) sky.frame(camera.position, sunlight, time, ambience, clouds, sunDirection, foggy);
     world.light(positions, { direction: sunDirection, sky: ambience, daylight: sunlight, time }, frameAverage, mode === 'free', worldEffects);
+    if (!diagnostics.hidden) renderer.info.reset();
     if (!split) {
       if (!(settings && landscape && worldEffects && !mobile && post.render(settings, overview, frameAverage, ('speed' in driver && typeof driver.speed === 'number' && driver.speed > 5)))) {
         renderer.render(scene, camera);
       }
+      showDiagnostics(performance.now(), frameAverage);
       return;
     }
     renderer.getSize(viewportSize);
@@ -776,6 +841,7 @@ export function view(host: HTMLElement) {
     });
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, w, h);
+    showDiagnostics(performance.now(), frameAverage);
   }
 
   function pick(x: number, y: number) {
@@ -807,7 +873,7 @@ export function view(host: HTMLElement) {
     ghost.geometry.setFromPoints(points);
     ghost.geometry.computeBoundingSphere();
   }
-  return { replace, focus, setMode, resetSplit: () => splitTracked.clear(), setWorldEffects: (enabled: boolean) => { worldEffects = enabled; }, showBoosts, startSignal, frame, pick, preview, element: renderer.domElement,
+  return { replace, focus, setMode, setDiagnostics(enabled: boolean) { diagnostics.hidden = !enabled; renderer.info.autoReset = !enabled; }, resetSplit: () => splitTracked.clear(), setWorldEffects: (enabled: boolean) => { worldEffects = enabled; }, showBoosts, startSignal, frame, pick, preview, element: renderer.domElement,
     quality(mode: 'auto' | 'high' | 'fast', resolution: number | null) {
       automatic = mode === 'auto';
       detail = mode === 'high' || automatic && !mobile;

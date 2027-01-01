@@ -49,7 +49,9 @@ const shader = {
       float specular = pow(max(0.0,sun),95.0)*uDay*1.35;
       float caustics = pow(.5 + .5*sin(first * 2.1 + sin(second*2.7)), 5.0) * (1.0-shore);
       float shallows = (1.0 - smoothstep(.08,.70,shore));
-      vec3 bed = mix(color, vec3(.18,.33,.23), shallows*.64);
+      vec2 bottom = p + normal.xz * (1.1 + shore*6.7);
+      float sediment = .5 + .5*sin(dot(bottom,vec2(.46,.22)) + sin(bottom.y*.44));
+      vec3 bed = mix(color, vec3(.15,.26,.18) + sediment*.053, shallows*.72);
       float foam = (1.0 - smoothstep(.02,.13,shore)) * smoothstep(.14,.81,sin(first+second*.47)*.5+.5) * uRiver;
       vec3 lit = mix(bed*(.25+.75*uDay) + caustics*.038*uDay, sky, fresnel*.88+.18)
         + vec3(1.0,.84,.60)*specular + foam*vec3(.30,.39,.39)*uDay;
@@ -104,6 +106,11 @@ export function waterView(data: TerrainData, floor: number, tier: number) {
     const lake = data.lake;
     const geometry = new CircleGeometry(1, tier < 2 ? 40 : 80);
     const vertices = geometry.getAttribute('position');
+    for (let i = 1; i < vertices.count; i++) {
+      const x = vertices.getX(i), y = vertices.getY(i), angle = Math.atan2(-y, x);
+      const shore = 1 + .071*Math.sin(angle*3+.8) + .048*Math.cos(angle*5+.4);
+      vertices.setXY(i, x * shore, y * shore);
+    }
     geometry.setAttribute('bank', new Float32BufferAttribute(Float32Array.from({ length: vertices.count },
       (_, i) => i ? 0 : 1), 1));
     if (tier >= 4) {

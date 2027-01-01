@@ -26,10 +26,11 @@ function model(kind: DecorKind, theme: Theme, variant: boolean, low = false): Pr
   switch (kind) {
     case 'tree': return [[low ? 'lowWood' : variant ? 'birchWood' : 'oakWood', variant ? 0xf1dfcb : 0xb9a382, 0, 0, 0, .78, 1, .78],
       [low ? 'lowLeaves' : variant ? 'birchLeaves' : 'oakLeaves', variant ? 0xabba76 : 0x92ad77, 0, 0, 0, .78, 1, .78]];
-    case 'pine': return [[low ? 'lowPineWood' : 'pineWood', 0xb6a58c, 0, 0, 0, .85, 1, .85],
-      [low ? 'lowPineLeaves' : 'pineLeaves', theme === 'snow' ? 0xc7d7d1 : 0x95bd9b, 0, 0, 0, .85, 1, .85]];
+    case 'pine': return [[low ? 'lowPineWood' : variant ? 'firWood' : 'pineWood', 0xb6a58c, 0, 0, 0, .85, 1, .85],
+      [low ? 'lowPineLeaves' : variant ? 'firLeaves' : 'pineLeaves', theme === 'snow' ? 0xc7d7d1 : 0x95bd9b, 0, 0, 0, .85, 1, .85]];
     case 'bush': return [['shrub', 0x9ca976, 0, 0, 0, 1.04, 1, 1]];
     case 'grass': return [['blades', theme === 'canyon' || theme === 'desert' ? 0xc5b36c : 0xabbc6c, 0, 0, 0, 1, 1, 1]];
+    case 'fern': return [['fern', 0x9ca96d, 0, 0, 0, 1.14, 1, 1.14]];
     case 'reeds': return [['reeds', 0xaeb779, 0, -.07, 0, .82, 1, .82]];
     case 'flower': return [['pillar', foliage, 0, .26, 0, .08, .55, .08], ['stone', 0xefb35c, 0, .55, 0, .34, .18, .34]];
     case 'rock': return [['rock', theme === 'canyon' ? 0xc29d82 : 0xb3ada2, 0, .23, 0, 1.15, .95, 1.12]];
@@ -104,7 +105,7 @@ export function worldView() {
   foliage.onBeforeCompile = leaves.onBeforeCompile = sway;
   const matrix = new Object3D(), tint = new Color();
   const groups = new Map<string, { group: Group; x: number; z: number }>();
-  type Batch = { x: number; z: number; create: () => void };
+  type Batch = { x: number; z: number; priority: number; create: () => void };
   const pendingBatches: Batch[] = [];
   let ticks = 0;
   let flakes: Points | undefined;
@@ -134,13 +135,13 @@ export function worldView() {
     const tier = worldTier(world?.quality);
     const objects = [...generated.objects, ...manual];
     if (world && layout.board && generated.theme !== 'empty' && world.terrain > 0) {
-      terrain = terrainView(network, world, generated.theme, layout.board, floor, ground[generated.theme], populate);
+      terrain = terrainView(network, world, generated.theme, layout.board, floor, ground[generated.theme], layout.pieces.map(piece => piece.kind), populate);
       root.add(terrain.surface);
     } else populate();
     return { floorColor: ground[generated.theme], hasWorld: generated.theme !== 'empty' };
 
     function populate(land?: { heightAt: (x: number, z: number) => number; field: ReturnType<typeof import('./terrain-field').readTerrain> }) {
-    const dryObjects = new Set<DecorKind>(['tree', 'pine', 'bush', 'grass', 'flower']);
+    const dryObjects = new Set<DecorKind>(['tree', 'pine', 'bush', 'grass', 'flower', 'fern']);
     const field = land?.field;
     ready = true;
     const free = clearance(network);
@@ -156,10 +157,25 @@ export function worldView() {
         }
       }
     }
+    if (world && land && field && world.density > 0) {
+      const accent = randomWorld(world.seed + ':outcrops');
+      const attempts = Math.ceil(world.density * [1, 2, 4, 8, 14, 22][tier]);
+      const natural = ['alpine', 'snow', 'canyon', 'coast', 'conifer', 'tropical'].includes(generated.theme);
+      if (natural) for (let i = 0, count = 0; i < attempts && count < attempts * .23; i++) {
+        const x = field.left + (field.divisions * field.step) * accent(), z = field.near + (field.divisions * field.step) * accent();
+        const riseX = land.heightAt(x + 5, z) - land.heightAt(x - 5, z);
+        const riseZ = land.heightAt(x, z + 5) - land.heightAt(x, z - 5);
+        const slope = Math.hypot(riseX, riseZ) / 10;
+        if (slope < .31 || slope > 1.04 || land.heightAt(x,z) < 3.2) continue;
+        const object = { kind: accent() < .43 ? 'ridge' as const : 'rock' as const,
+          x, z, angle: Math.atan2(riseX, riseZ) + .36 * (accent() - .5), scale: .54 + accent() ** 2 * 1.28 };
+        if (free(object)) { objects.push(object); count++; }
+      }
+    }
     const batches = new Map<string, { group: Group; shape: keyof typeof shapes; moving: boolean; detail: boolean; lod?: 'near' | 'far'; items: [number, number, number, number, number, number, number, number][] }>();
     for (const object of objects) {
       const procedural = !manual.includes(object);
-      if (field && procedural && (object.kind === 'pond' && field.river.length || object.kind === 'falls' || object.kind === 'ridge')) continue;
+      if (field && procedural && (object.kind === 'pond' && field.river.length || object.kind === 'falls')) continue;
       const elevation = land?.heightAt(object.x, object.z) ?? 0;
       if (land && procedural && dryObjects.has(object.kind)) {
         const slope = Math.hypot(land.heightAt(object.x + 3, object.z) - land.heightAt(object.x - 3, object.z),
@@ -204,10 +220,10 @@ export function worldView() {
       const variant = Math.sin(object.x * .21 + object.z) > .24;
       const levels: (('near' | 'far') | undefined)[] = tree ? (tier >= 2 ? ['near', 'far'] : [undefined]) : [undefined];
       for (const lod of levels) for (const [shape, color, x, y, z, width, height, depth] of model(object.kind, generated.theme, variant, lod === 'far' || tier < 2)) {
-        const moving = ['blades', 'reeds', 'shrub'].includes(shape) || shape.endsWith('Leaves')
+        const moving = ['blades', 'reeds', 'shrub', 'fern'].includes(shape) || shape.endsWith('Leaves')
           || ['flower', 'flag', 'marshal', 'falls'].includes(object.kind) && shape !== 'pillar'
           || object.kind === 'stand' && shape === 'pillar';
-        const detail = ['grass', 'flower', 'tyres', 'bush', 'reeds'].includes(object.kind);
+        const detail = ['grass', 'flower', 'tyres', 'bush', 'reeds', 'fern'].includes(object.kind);
         const batchKey = key + ':' + shape + ':' + moving + ':' + detail + ':' + lod;
         let batch = batches.get(batchKey);
         if (!batch) { batch = { group: chunk.group, shape, moving, detail, lod, items: [] }; batches.set(batchKey, batch); }
@@ -218,7 +234,9 @@ export function worldView() {
     for (const { shape, group, items, moving, detail, lod } of batches.values()) {
       if (!items.length) continue;
       const [x, , z] = items[0];
-      const task: Batch = { x, z, create: () => {
+      const priority = shape === 'outcrop' ? 0 : lod || shape.endsWith('Wood') ? 1 : shape === 'shrub' ? 2
+        : shape === 'rock' ? 3 : shape === 'blades' || shape === 'fern' || shape === 'reeds' ? 4 : detail ? 5 : 1;
+      const task: Batch = { x, z, priority, create: () => {
       const natural = shapes[shape].hasAttribute('color');
       const surface = shape === 'lettering' ? advertisement : shape === 'shadow' ? shadowMaterial
         : natural ? moving ? leaves : naturalSolid : moving ? foliage : material;
@@ -260,7 +278,19 @@ export function worldView() {
     if (effects) flakes.position.set(camera.x + Math.sin(time) * 2, camera.y - (time * (layout.world?.weather === 'rain' ? 19 : 3.2)) % 48, camera.z);
   }
 
-  return { root, replace, weather, get ready() { return ready; }, light: (cameras: Vector3[], light: Parameters<NonNullable<typeof terrain>['update']>[1], fps: number, overview: boolean, effects: boolean) => terrain?.update(cameras, light, fps, overview, effects), frame(camera: Vector3, dt: number, layout: Layout, overview: boolean, effects: boolean, cameras = [camera], frameAverage = .017) {
+  return { root, replace, weather,
+    stats() {
+      let active = 0, chunks = 0, bytes = 0;
+      for (const { group } of groups.values()) {
+        if (group.children.length) chunks++;
+        for (const child of group.children) {
+          const mesh = child as InstancedMesh;
+          bytes += mesh.count * 76;
+          if (group.visible && mesh.visible) active += mesh.count;
+        }
+      }
+      return { active, chunks, bytes };
+    }, get ready() { return ready; }, light: (cameras: Vector3[], light: Parameters<NonNullable<typeof terrain>['update']>[1], fps: number, overview: boolean, effects: boolean) => terrain?.update(cameras, light, fps, overview, effects), frame(camera: Vector3, dt: number, layout: Layout, overview: boolean, effects: boolean, cameras = [camera], frameAverage = .017, ahead: readonly Vector3[] = []) {
     const tier = worldTier(layout.world?.quality);
     const distanceToView = (x: number, z: number) => {
       let distance = Infinity;
@@ -273,7 +303,8 @@ export function worldView() {
       let best = -1;
       let distance = overview ? Infinity : (reach + 135) ** 2;
       for (const [index, batch] of pendingBatches.entries()) {
-        const d = distanceToView(batch.x, batch.z);
+        const projected = ahead.reduce((distance, point) => Math.min(distance, (batch.x-point.x)**2 + (batch.z-point.z)**2), Infinity);
+        const d = Math.min(distanceToView(batch.x, batch.z), projected*1.35) + batch.priority * 1800;
         if (d < distance) { best = index; distance = d; }
       }
       if (best < 0) break;

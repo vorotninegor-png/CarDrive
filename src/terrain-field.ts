@@ -1,34 +1,31 @@
 import type { Network } from './network';
 import { BOARD_SIZE } from './board';
 import { randomWorld, type Theme, type WorldSettings } from './world-layout';
-import { erodeTerrain, landscapeNoise } from './terrain-noise';
+import { erodeTerrain } from './terrain-noise';
+import { fade, landform } from './landform';
+import type { Kind } from './track';
 
 const divisions = 288;
 const stride = divisions + 1;
 const step = BOARD_SIZE / divisions;
-export const fade = (value: number) => {
-  const t = Math.min(1, Math.max(0, value));
-  return t * t * (3 - 2 * t);
-};
-const relief: Partial<Record<Theme, number>> = {
-  circuit: 22, city: 10, industrial: 13, alpine: 385, canyon: 262, snow: 355, forest: 148,
-  plains: 87, coast: 132, tropical: 260, desert: 112, conifer: 226,
-};
 type WaterPoint = { x: number; z: number; width: number; level?: number };
 export type Lake = { x: number; z: number; radiusX: number; radiusZ: number; level: number };
 export type TerrainInput = { samples: Float32Array; seed: string; terrain: number; theme: Theme; board: [number, number]; floor: number };
-export type TerrainData = { height: Float32Array; river: WaterPoint[]; stream?: WaterPoint[]; lake?: Lake; left: number; near: number; snowline: number };
+export type TerrainData = { height: Float32Array; roadDistance: Float32Array; river: WaterPoint[]; stream?: WaterPoint[]; lake?: Lake; left: number; near: number; snowline: number };
+export const grounded = new Set<Kind>(['start','short','straight','long','turn','bank','hairpin','flat45','flat90','flat135','flat180',
+  'bank45','bank90','bank135','bank180','climb','descent','steepClimb','steepDescent','riseTurn','fallTurn','levelLink','boost','shuffle','wave','chicane']);
 const wetlands = new Set<Theme>(['alpine', 'snow', 'forest', 'conifer', 'canyon', 'coast', 'plains', 'tropical']);
 
-export function terrainInput(network: Network, world: WorldSettings, theme: Theme, board: [number, number], floor: number): TerrainInput {
+export function terrainInput(network: Network, world: WorldSettings, theme: Theme, board: [number, number], floor: number, kinds?: readonly Kind[]): TerrainInput {
   const samples: number[] = [];
   for (const route of network.courses) {
     let last = -Infinity;
-    for (const { position: p, s, right, gap } of route.points) {
+    for (const { position: p, s, right, up, gap, piece } of route.points) {
       // Preserve airspace under the jump as well as space beneath the deck.
       if (s - last < 2.8) continue;
       last = s;
-      samples.push(p.x, p.z, gap ? floor : p.y - Math.abs(right.y) * .93, gap ? 1 : 0);
+      samples.push(p.x, p.z, gap ? floor : p.y - Math.abs(right.y) * .93, gap ? 1 : 0,
+        !gap && up.y > .84 && kinds && grounded.has(kinds[piece]) ? 1 : 0);
     }
   }
   return { samples: Float32Array.from(samples), seed: world.seed, terrain: world.terrain, theme, board, floor };
@@ -45,55 +42,44 @@ function sample(data: Float32Array, col: number, row: number) {
 export function buildTerrain({ samples, seed, terrain, theme, board, floor }: TerrainInput): TerrainData {
   const left = board[0] - BOARD_SIZE / 2, near = board[1] - BOARD_SIZE / 2;
   const distances = new Float32Array(stride ** 2).fill(160);
-  const gradingRadius = 104;
+  const gradingRadius = 191;
+  const bench = new Float32Array(stride ** 2);
+  const benchDistance = new Float32Array(stride ** 2).fill(Infinity);
   const search = Math.ceil(gradingRadius / step);
   const ceiling = new Float32Array(stride ** 2).fill(Infinity);
-  for (let at = 0; at < samples.length; at += 4) {
+  for (let at = 0; at < samples.length; at += 5) {
     const x = samples[at], z = samples[at + 1], y = samples[at + 2];
     const col = Math.round((x - left) / step), row = Math.round((z - near) / step);
-    const clearance = Math.max(0, y - .78 - floor);
+    const solid = samples[at + 4] === 1;
+    const clearance = Math.max(0, y - (solid ? .46 : .78) - floor);
     for (let j = Math.max(0, row - search); j <= Math.min(divisions, row + search); j++) {
       for (let i = Math.max(0, col - search); i <= Math.min(divisions, col + search); i++) {
         const index = j * stride + i;
         const distance = Math.hypot(left + i * step - x, near + j * step - z);
         if (distance > gradingRadius) continue;
         distances[index] = Math.min(distances[index], distance);
-        const grading = fade((distance - (samples[at + 3] ? 25 : 21)) / (gradingRadius - 21));
+        const setback = samples[at + 3] ? 25 : solid ? 13 : 21;
+        if (solid && distance < benchDistance[index]) { benchDistance[index] = distance; bench[index] = clearance; }
+        const cut = Math.max(0, distance - setback);
+        const grading = cut * .49 + 350 * fade((distance - 85) / (gradingRadius - 85));
         // A smooth valley shoulder avoids the sawtooth cliff left by ending the grading at the search boundary.
-        ceiling[index] = Math.min(ceiling[index], clearance + grading * 620);
+        ceiling[index] = Math.min(ceiling[index], clearance + grading);
       }
     }
   }
-  const rng = randomWorld(seed + ':terrain');
-  const noise = landscapeNoise(Math.floor(rng() * 2 ** 32));
-  const phaseX = rng() * 30, phaseZ = rng() * 30;
-  const amplitude = (relief[theme] ?? 0) * terrain / 100;
-  const high = ['alpine', 'snow', 'tropical', 'canyon'].includes(theme);
+  const rng = randomWorld(seed + ':water');
+  const { amplitude, high, phaseX, phaseZ, noise, height: natural } = landform(seed, theme, terrain, board);
   const height = new Float32Array(distances.length);
-  if (!amplitude) return { height, river: [], left, near, snowline: Infinity };
+  if (!amplitude) return { height, roadDistance: distances, river: [], left, near, snowline: Infinity };
   for (let j = 0; j <= divisions; j++) for (let i = 0; i <= divisions; i++) {
-    const x = i / divisions * 5 + phaseX, z = j / divisions * 5 + phaseZ;
-    const px = x + noise.simplex(x * .48 + 11, z * .48) * .55;
-    const pz = z + noise.simplex(x * .52, z * .52 + 6) * .58;
-    const basin = .52 + noise.fractal(px * .80, pz * .78);
-    const distance = Math.abs(i / divisions - .5 + noise.perlin(z * .65, 6.7) * .22);
-    const ranges = fade((distance - .025) / .37);
-    const crests = noise.ridge(px * .83, pz * .85);
-    const valley = .16 + ranges * .80;
-    const rough = noise.fractal(px * 2.6, pz * 2.3) * .13;
-    let profile = high ? .022 + valley * (basin * .30 + crests * (.34 + ranges * .39)) + rough * valley
-      : .095 + basin * basin * .68 + rough * .7 + ranges * crests * .18;
-    if (theme === 'canyon') {
-      const shelves = Math.floor(profile * 11) / 11;
-      profile = shelves * .59 + profile * .41;
-    }
-    if (theme === 'coast') profile *= .34 + .66 * fade((i / divisions - .23) / .57);
-    height[j * stride + i] = amplitude * Math.max(.02, profile);
+    height[j * stride + i] = natural(left + i * step, near + j * step);
   }
   erodeTerrain(height, stride, step, high ? 8 : 5);
   for (let i = 0; i < height.length; i++) {
-    const blend = fade((distances[i] - 18) / (gradingRadius - 18));
-    height[i] = Math.min(ceiling[i], height[i] * (.16 + .84 * blend) + 1.8 * (1 - blend));
+    const shoulder = 1 - fade((benchDistance[i] - 9) / 43);
+    const blend = fade((distances[i] - 13) / (gradingRadius - 13));
+    const native = height[i] * (.11 + .89 * blend) + 1.1 * (1 - blend);
+    height[i] = Math.min(ceiling[i], native * (1 - shoulder) + bench[i] * shoulder);
   }
   const probe = (data: Float32Array, x: number, z: number) => sample(data, (x - left) / step, (z - near) / step);
   const river: WaterPoint[] = [];
@@ -111,32 +97,61 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor }: Te
         segment = [];
         cost = 0;
       };
+      let previousX: number | undefined;
       for (let j = 6; j < divisions - 6; j++) {
         const z = near + j * step;
         const sway = noise.perlin(phaseX, j / 43 + phaseZ) + noise.perlin(phaseX + 8, j / 17 + phaseZ) * .22;
-        const x = board[0] + offset * BOARD_SIZE + 94 * sway;
+        const desired = board[0] + offset * BOARD_SIZE + 121 * sway;
         const width = 8.5 + 6.5 * (noise.simplex(j / 35 + phaseX, phaseZ) + 1) / 2;
-        if (probe(distances, x, z) > width + 26) {
+        const current = previousX ?? desired;
+        let x: number | undefined, bestLocal = Infinity;
+        for (const shift of [0, -3.2, 3.2, -6.4, 6.4]) {
+          const candidate = current + shift;
+          if (probe(distances, candidate, z) <= width + 31) continue;
+          const downriver = probe(height, candidate, z) + probe(height, candidate, z + step * 3) * .31;
+          const score = downriver + Math.abs(candidate - desired) * .21 + Math.abs(shift) * .66;
+          if (score < bestLocal) { x = candidate; bestLocal = score; }
+        }
+        if (x !== undefined) {
           segment.push({ x, z, width });
           cost += probe(height, x, z);
-        } else save();
+          previousX = x;
+        } else { save(); previousX = undefined; }
       }
       save();
     }
-    const lakeCenter = river[Math.floor(river.length * (.26 + rng() * .33))];
+    const smoothed = river.map((point, index) => {
+      const x = (river[Math.max(0,index-2)].x + 2 * river[Math.max(0,index-1)].x + 4 * point.x
+        + 2 * river[Math.min(river.length-1,index+1)].x + river[Math.min(river.length-1,index+2)].x) / 10;
+      return probe(distances, x, point.z) > point.width + 26 ? { ...point, x } : point;
+    });
+    river.splice(0, river.length, ...smoothed);
+    const middle = Math.floor(river.length * (.26 + rng() * .33));
+    const lakeIndex = river.reduce((best, point, index) => {
+      if (index < river.length * .16 || index > river.length * .84) return best;
+      const score = (p: WaterPoint, i: number) => probe(distances, p.x, p.z) - Math.abs(i - middle) * .68
+        - probe(height, p.x, p.z) * .32;
+      return score(point, index) > score(river[best], best) ? index : best;
+    }, middle);
+    const lakeCenter = river[lakeIndex];
     if (lakeCenter && theme !== 'canyon') {
-      const maxRadius = probe(distances, lakeCenter.x, lakeCenter.z) - 25;
+      const maxRadius = probe(distances, lakeCenter.x, lakeCenter.z) - 16;
       const radius = Math.min(theme === 'coast' ? 100 : 63, maxRadius * .63);
-      if (radius > 25) lake = { x: lakeCenter.x, z: lakeCenter.z, radiusX: radius, radiusZ: radius * 1.33, level: .64 };
+      if (radius > 14) lake = { x: lakeCenter.x, z: lakeCenter.z, radiusX: radius, radiusZ: radius * 1.33, level: .60 };
     }
-    for (const point of river) {
+    for (const [i, point] of river.entries()) {
+      // The visible bed is a descending watercourse, with a level reach through the lake.
+      point.level = !lake
+        ? .72 - .21 * i / Math.max(1, river.length - 1)
+        : .60 + .11 * Math.sign(lakeIndex - i) * fade((Math.abs(point.z - lake.z) - lake.radiusZ * .83) / 210);
       const col = Math.round((point.x - left) / step), row = Math.round((point.z - near) / step);
       for (let j = Math.max(0, row - 8); j <= Math.min(divisions, row + 8); j++) for (let i = Math.max(0, col - 8); i <= Math.min(divisions, col + 8); i++) {
         const distance = Math.hypot(left + i * step - point.x, near + j * step - point.z);
         const index = j * stride + i;
         const bank = Math.min(height[index], Math.max(.14, distance - point.width) * .076);
-        const bankBlend = fade((distance - point.width - 9) / (high ? 52 : 35));
-        height[index] = Math.min(height[index], bank * (1 - bankBlend) + height[index] * bankBlend);
+        const bankBlend = fade((distance - point.width - 5) / (high ? 56 : 36));
+        const shoulder = Math.max(0, distance - point.width) * .49;
+        height[index] = Math.min(height[index], bank * (1 - bankBlend) + Math.min(height[index], shoulder + height[index] * bankBlend) * bankBlend);
         if (distance < point.width + 2) height[index] = Math.min(height[index], .12);
       }
     }
@@ -145,7 +160,9 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor }: Te
       for (let j = 0; j <= divisions; j++) for (let i = 0; i <= divisions; i++) {
         const index = j * stride + i;
         if (distances[index] < 21) continue;
-        const distance = Math.hypot((left + i * step - pool.x) / pool.radiusX, (near + j * step - pool.z) / pool.radiusZ);
+        const dx = (left + i * step - pool.x) / pool.radiusX, dz = (near + j * step - pool.z) / pool.radiusZ;
+        const uneven = .071 * Math.sin(Math.atan2(dz, dx) * 3 + .8) + .048 * Math.cos(Math.atan2(dz, dx) * 5 + .4);
+        const distance = Math.hypot(dx, dz) / (1 + uneven);
         if (distance > 1.35) continue;
         height[index] = Math.min(height[index], fade((distance - .82) / .53) ** 2 * height[index]);
       }
@@ -177,11 +194,12 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor }: Te
       }
     }
   }
-  return { height, river, stream, lake, left, near, snowline: theme === 'snow' ? amplitude * .12 : amplitude * .38 + 18 };
+  return { height, roadDistance: distances, river, stream, lake, left, near, snowline: theme === 'snow' ? amplitude * .16 : theme === 'alpine' ? amplitude * .79 + 12 : Infinity };
 }
 
 export function readTerrain(data: TerrainData) {
-  return { ...data, divisions, step, heightAt: (x: number, z: number) => sample(data.height, (x - data.left) / step, (z - data.near) / step) };
+  return { ...data, divisions, step, heightAt: (x: number, z: number) => sample(data.height, (x - data.left) / step, (z - data.near) / step),
+    roadAt: (x: number, z: number) => sample(data.roadDistance, (x - data.left) / step, (z - data.near) / step) };
 }
 
 export function terrainField(network: Network, world: WorldSettings, theme: Theme, board: [number, number], floor = -.69) {

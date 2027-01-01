@@ -83,3 +83,24 @@ it('builds different seeded ridgelines and water bodies while preserving the jum
   expect(restored.world?.effects).toEqual({ clouds: false, reflections: true });
   expect(restored.world?.textureDetail).toBe(90);
 });
+
+it('forms smooth connected mountains and grades the shoulder safely against the stock road', async () => {
+  const { landform } = await import('../src/landform');
+  const { buildTerrain, terrainInput, readTerrain } = await import('../src/terrain-field');
+  const { tableSurface } = await import('../src/supports');
+  const { network, layout } = buildTrack(180, 8, 4, 75, 918, ['bridge']);
+  const settings = { ...defaults, theme: 'alpine' as const, seed: 'Горный перевал', terrain: 94, quality: 'extreme' as const };
+  const board = layout.board!;
+  const natural = landform(settings.seed, settings.theme, settings.terrain, board);
+  const relief = Array.from({ length: 60 }, (_, i) => natural.height(board[0] - 1400 + i * 49, board[1] + 42));
+  expect(Math.max(...relief) - Math.min(...relief)).toBeGreaterThan(50);
+  expect(Math.max(...relief.slice(1).map((height, i) => Math.abs(height - relief[i])))).toBeLessThan(62);
+  const kinds = layout.pieces.map(part => part.kind);
+  const floor = tableSurface(network, kinds);
+  const data = readTerrain(buildTerrain(terrainInput(network, settings, settings.theme, board, floor, kinds)));
+  for (const route of network.courses) for (const point of route.points) {
+    if (!point.gap) expect(floor + data.heightAt(point.position.x, point.position.z) + .21 + Math.abs(point.right.y) * .70)
+      .toBeLessThan(point.position.y);
+  }
+  expect(data.river.every((point,i) => !i || point.level! <= data.river[i-1].level! + .00001)).toBe(true);
+});

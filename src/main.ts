@@ -888,6 +888,13 @@ function start() {
     rememberSetting('autoRight', String(autoRight.checked));
   };
   const effectsToggle = input('world-effects'), audioToggle = input('world-audio');
+  const diagnosticsToggle = input('world-diagnostics');
+  diagnosticsToggle.checked = setting('worldDiagnostics') === 'true';
+  graphics.setDiagnostics(diagnosticsToggle.checked);
+  diagnosticsToggle.onchange = () => {
+    graphics.setDiagnostics(diagnosticsToggle.checked);
+    rememberSetting('worldDiagnostics', String(diagnosticsToggle.checked));
+  };
   const ambient = worldAudio();
   effectsToggle.checked = setting('worldEffects') !== 'false';
   audioToggle.checked = setting('worldAudio') === 'true';

@@ -121,3 +121,17 @@ it('places actual diagonal overpasses at different locations across the infield'
   expect(signatures.size).toBeGreaterThanOrEqual(6);
   expect(crossingCounts.size).toBeGreaterThanOrEqual(3);
 }, 25000);
+
+it('routes the complete catalog through the center of the mountain circuit', async () => {
+  const { defaults } = await import('../src/world-layout');
+  const { planTracks } = await import('../src/generator');
+  const world = { ...defaults, theme: 'alpine' as const, seed: 'Горный перевал', terrain: 94 };
+  const plan = planTracks(400, 10, 4, 90, 16418, generatorPalette, false, world);
+  let result = plan.next();
+  while (!result.done) result = plan.next();
+  const { layout, network } = result.value;
+  expect(network.closed).toBe(true);
+  expect(network.problems.size).toBe(0);
+  expect(infieldShare(network)).toBeGreaterThanOrEqual(.18);
+  expect(generatorPalette.every(kind => layout.pieces.some(piece => piece.kind === kind))).toBe(true);
+});

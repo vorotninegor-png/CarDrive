@@ -479,11 +479,17 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
   });
   const unsafe = potential.filter(kind => required.has(kind) && !safe.includes(kind));
   if (unsafe.length) throw new Error('При текущем сцеплении или ширине не подходят детали: ' + unsafe.map(kind => kinds[kind]).join(', ') + '.');
-  const choices = safe.filter(kind => (grades[kind] ?? 1) <= level && kind !== 'wovenLoop' && kind !== 'swapJump');
+  const mountainRoad = !legacyShuffle && world?.theme !== undefined
+    && ['alpine', 'snow', 'canyon', 'forest', 'conifer', 'tropical', 'coast', 'plains'].includes(world.theme);
+  const roadParts = new Set<Kind>(['short', 'straight', 'long', 'bridge', 'tunnel', 'boost', 'chicane', 'wave']);
+  const choices = safe.filter(kind => (grades[kind] ?? 1) <= level && kind !== 'wovenLoop' && kind !== 'swapJump'
+    && (!mountainRoad || roadParts.has(kind) || required.has(kind)));
   const quantum = safe.map(k => straightUnits[k]!).reduce(gcd);
   let reason = '';
+  let bestCatalog: Generated | undefined;
+  let catalogShare = -1;
   const worldRandom = world && randomWorld(world.seed + ':relief-route');
-  const highland = world && world.terrain >= 24 && (['alpine', 'snow', 'canyon', 'forest'].includes(world.theme)
+  const highland = world && world.terrain >= 24 && (['alpine', 'snow', 'canyon', 'forest', 'conifer', 'tropical', 'coast', 'plains'].includes(world.theme)
     || world.theme === 'random' && worldRandom!() < .60);
   const expandedSide = routeSide(count, legacyShuffle);
   const expandedAttempts = expandedSide > COMPACT_SIDE && attempts === 30 ? 3 : 0;
@@ -491,7 +497,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
   const diagonalAttempts = preferInfield ? 10 : 0;
   const needsCatalog = !legacyShuffle && selection.some(kind => routeTurns.includes(kind) || isElevationModule(kind));
   const crossingAttempts = preferInfield && !needsCatalog && !required.has('hairpin') ? 12 : 0;
-  const infieldAttempts = preferInfield ? crossingAttempts + diagonalAttempts + 6 : 0;
+  const infieldAttempts = preferInfield ? needsCatalog ? 32 : crossingAttempts + diagonalAttempts + 6 : 0;
   const preferredAttempts = expandedAttempts + infieldAttempts;
   for (let pass = 0; pass < attempts + preferredAttempts; pass++) {
     const preferred = pass < preferredAttempts;
@@ -505,16 +511,22 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     yield pass + 1;
     const random = makeRandom(seed + attempt * 4099);
     if (needsCatalog) {
-      const pieces = catalogRoute(count, lanes, required, random, checkInfield ? 1 + attempt % 4 : 0);
+      if (!preferred && bestCatalog) return bestCatalog;
+      const arrangement = !checkInfield ? 0 : attempt < 28 ? 5 + attempt : 1 + attempt % 4;
+      const pieces = catalogRoute(count, lanes, required, random, arrangement);
       if (!pieces) { if (checkInfield) continue; break; }
       const layout: Layout = { name: 'Трасса ' + count + ' × ' + level, pieces, lanes };
       let network = compileLayout(layout);
       layout.board = centerBoard(network);
       if (network.closed && fitsBoard(network, layout.board)) network = placeBoosts(layout, network, magnet);
       if (network.closed && fitsBoard(network, layout.board) && firstUnsafeBoost(layout, network, magnet) < 0
-        && (!checkInfield || infieldShare(network) >= .10)
         && [...required].every(kind => pieces.some(piece => piece.kind === kind))
-        && network.courses.every(route => isDriveable(route.points, magnet, true))) return { layout, network };
+        && network.courses.every(route => isDriveable(route.points, magnet, true))) {
+        if (!checkInfield) return { layout, network };
+        const share = infieldShare(network);
+        if (share >= .24) return { layout, network };
+        if (share > catalogShare) { bestCatalog = { layout, network }; catalogShare = share; }
+      }
       reason = network.issue || (!fitsBoard(network, layout.board)
         ? `Компоновка выбранных деталей выходит за пределы площадки ${BOARD_SIZE} × ${BOARD_SIZE} м.`
         : 'С выбранными деталями не найден безопасный маршрут для всех дорожек.');
@@ -579,7 +591,14 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     if (!linked) continue;
     const mandatory = reserve(linked, required, attempt, lanes);
     if (!mandatory) continue;
-    const decorated = interior && attempt < 10 ? decorate(mandatory, choices, level, random) : mandatory;
+    const terrace = mountainRoad && highland && level >= 4 ? mandatory.findIndex(slot => 'size' in slot && slot.size >= 84) : -1;
+    const graded = terrace < 0 ? mandatory : mandatory.flatMap((slot, index): Slot[] => {
+      if (index !== terrace || !('size' in slot)) return [slot];
+      const margin = Math.floor((slot.size - 64) / 2);
+      return [{ size: margin }, ...(['climb', 'raisedSpan', 'descent'] as const).map(kind => ({ piece: stockPiece(kind) })),
+        { size: slot.size - margin - 64 }];
+    });
+    const decorated = interior && attempt < 10 ? decorate(graded, choices, level, random) : graded;
     let pieces = fill(decorated, count, choices, level, random)
       ?? (decorated === mandatory ? null : fill(mandatory, count, choices, level, random));
     if (!pieces && count <= 40) {

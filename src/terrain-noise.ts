@@ -33,9 +33,11 @@ export function landscapeNoise(seed: number) {
   function ridge(x: number, z: number) {
     let sum = 0, weight = 1;
     for (let i = 0; i < 4; i++) {
-      const peak = Math.max(0, 1 - Math.abs(simplex(x, z)) * 1.35) ** 3;
+      const signal = simplex(x, z);
+      const crest = Math.sqrt(signal ** 2 + .048) - .219;
+      const peak = Math.max(0, 1 - crest * 1.32) ** 2;
       sum += weight * peak;
-      weight *= .48 * (.52 + peak * .48);
+      weight *= .32 * (.57 + peak * .43);
       x = x * 2.08 + 5;
       z = z * 2.08 - 13;
     }

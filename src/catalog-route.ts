@@ -6,6 +6,13 @@ export const routeTurns: Kind[] = ['flat45', 'flat90', 'flat135', 'flat180', 'ba
 export function catalogRoute(count: number, lanes: number, required: ReadonlySet<Kind>, random: () => number, infield = 0) {
   const selected = [...required].filter(kind => routeTurns.includes(kind) || kind === 'hairpin');
   const winding = random() < .5 ? -1 : 1;
+  if (infield >= 9 && selected.length > 3) {
+    // Change the order of the actual catalogue bends as well as the intervening straights.
+    for (let i = selected.length - 1; i > 0; i--) {
+      const other = Math.floor(random() * (i + 1));
+      [selected[i], selected[other]] = [selected[other], selected[i]];
+    }
+  }
   if (!selected.length) selected.push('flat45', 'flat135');
   const corners: Piece[] = [];
   let angle = 0;
@@ -54,7 +61,50 @@ export function catalogRoute(count: number, lanes: number, required: ReadonlySet
     if (kind === 'wovenLoop' || kind === 'swapJump') opposite[leg].push(piece);
     else opposite[leg].unshift(oppositeGrade(piece));
   }
-  if (infield) {
+  if (infield >= 21) {
+    // Deeper stock switchbacks are attached to one or two separated legs rather than the perimeter corners.
+    const first = Math.floor(random() * legs.length);
+    const second = (first + Math.max(1, Math.floor(legs.length / 2))) % legs.length;
+    const inserts = infield % 3 && second !== first ? [first, second] : [first];
+    for (const [index, leg] of inserts.entries()) {
+      const side = index ? -winding : winding;
+      const bearings = [side, -side, -side, side];
+      const reach = Array.from({ length: 1 + (infield + index) % 4 }, () => stockPiece('long'));
+      const run = infield % 2 ? stockPiece('bridge') : stockPiece('long');
+      const [a,b,c,d] = bearings.map(value => stockPiece('turn',value));
+      const pocket = [a,...reach,b,run,c,...reach,d];
+      const mate = run.kind === 'long' ? [stockPiece('long'),stockPiece('long')]
+        : [stockPiece('bridge'),stockPiece('long')];
+      const from = leg === 0 ? (lanes > 1 ? 2 : 1) : 0;
+      if (infield % 4 < 2) legs[leg].splice(from,0,...pocket);
+      else legs[leg].push(...pocket);
+      opposite[leg].push(...mate);
+    }
+  } else if (infield >= 5) {
+    // Use independent traverses on two axes. Both halves add identical socket displacements in
+    // opposite headings; the pieces can stay stock and neither the road nor the lap seam is stretched.
+    const headings = corners.map((_, i) => corners.slice(0, i).reduce((heading, corner) => heading + corner.angle, 0));
+    const first = Math.floor(random() * legs.length);
+    const second = headings.findIndex(heading => Math.abs(Math.sin((heading - headings[first]) * Math.PI / 180)) > .65);
+    const traverses = second >= 0 && infield % 3 !== 2 ? [first, second] : [first];
+    for (const [index, leg] of traverses.entries()) {
+      const direction = index % 2 ? -winding : winding;
+      const run = infield % 3 === 0 || !index ? 'long' : 'straight';
+      const link = (side: number, raised: boolean) => {
+        const reach = Array.from({ length: infield >= 13 ? 3 : infield >= 9 ? 2 : 1 }, () => stockPiece(run));
+        const diagonal = [stockPiece('flat45', side), ...reach, stockPiece('flat45', -side)];
+        if (infield % 4 !== 1) diagonal.push(stockPiece('flat45', -side), ...reach, stockPiece('flat45', side));
+        if (raised) diagonal.push(stockPiece('climb'), stockPiece('straight'), stockPiece('descent'));
+        return diagonal;
+      };
+      // Each S returns to its original heading and lateral position. Vary handedness and
+      // placement to keep both sides of the circuit distinct.
+      const grade = infield % 2 === 0 && !index;
+      const from = leg === 0 ? (lanes > 1 ? 2 : 1) : 0;
+      legs[leg].splice(from, 0, ...link(direction, grade));
+      opposite[leg].push(...link(infield % 2 && infield % 4 !== 1 ? -direction : direction, grade));
+    }
+  } else if (infield) {
     const leg = Math.floor(random() * legs.length);
     const outside = infield > 2 ? 2 : 1;
     const reach = Array.from({ length: outside }, () => stockPiece('long'));
