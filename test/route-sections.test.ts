@@ -4,6 +4,7 @@ import { infieldShare, planTracks, stuntParts, trackSeed } from '../src/generato
 import { routeDefaults, type RouteOptions } from '../src/route-options';
 import { stockPiece } from '../src/stock';
 import { defaults } from '../src/world-layout';
+import { generatorPalette, type Kind } from '../src/track';
 
 function generate(count: number, level: number, lanes: number, seed: number, options: Partial<RouteOptions> = {}) {
   const search = planTracks(count, level, lanes, 80, seed, [], false, undefined, 'auto', { ...routeDefaults, ...options });
@@ -131,3 +132,27 @@ it('uses the centre of the terrain on a 100-piece mountain route', () => {
     expect(central / network.base.length, seed).toBeGreaterThan(.13);
   }
 }, 25_000);
+
+it('keeps required parts while selecting a route through the centre', () => {
+  const examples: { seed: string; count: number; selection: readonly Kind[] }[] = [
+    { seed: '123', count: 400, selection: ['bank90'] },
+    { seed: '16418', count: 400, selection: ['verticalHairpin'] },
+    { seed: '16418', count: 400, selection: generatorPalette },
+    { seed: '46219', count: 2500, selection: generatorPalette },
+  ];
+  for (const { seed, count, selection } of examples) {
+    const plans = planTracks(count, 10, 4, 90, trackSeed(seed), selection, false, undefined, 'auto', routeDefaults);
+    let route = plans.next();
+    while (!route.done) route = plans.next();
+    const { layout, network } = route.value;
+    expect(network.closed, seed).toBe(true);
+    expect(network.problems.size).toBe(0);
+    expect(layout.pieces.length).toBeGreaterThanOrEqual(count);
+    expect(layout.pieces.length).toBeLessThanOrEqual(count + 24);
+    expect(selection.every(kind => layout.pieces.some(piece => piece.kind === kind)), seed).toBe(true);
+    expect(infieldShare(network), seed + ' ' + selection.join(',')).toBeGreaterThan(.16);
+    if (selection.length > 1 || selection[0] === 'bank90') {
+      expect(layout.pieces.some(piece => piece.kind === 'bridge'), seed).toBe(true);
+    }
+  }
+}, 70_000);

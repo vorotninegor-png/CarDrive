@@ -552,7 +552,9 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
   let validPlacements = 0;
   function fitToLandscape(layout: Layout, network: Network) {
     if (!landscape) return { layout, network };
-    const placement = placeInLandscape(landscape, network, layout.pieces.map(piece => piece.kind));
+    const bounds = route && required.size ? boardBounds(network) : undefined;
+    const placement = placeInLandscape(landscape, network, layout.pieces.map(piece => piece.kind),
+      bounds ? center => infieldPlacementCost(network, layout.pieces, bounds, center) : undefined);
     layout.board = placement.center;
     const naturallyRaised = layout.pieces.some(piece => piece.kind === 'raisedSpan');
     const cost = placement.cost - infieldShare(network) * 55 - (naturallyRaised && ['alpine', 'snow'].includes(landscape.theme) ? 14 : 0);
@@ -565,11 +567,12 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     || world.theme === 'random' && worldRandom!() < .60);
   const expandedSide = routeSide(count, legacyShuffle);
   const expandedAttempts = expandedSide > COMPACT_SIDE && attempts === 30 ? 3 : 0;
-  const preferInfield = !legacyShuffle && level >= 3 && count >= 180 && attempts === 30;
+  const preferInfield = !legacyShuffle && (level >= 3 || Boolean(route && selection.length))
+    && count >= (route && selection.length ? 100 : 180) && attempts === 30;
   const diagonalAttempts = preferInfield ? 10 : 0;
   const needsCatalog = !legacyShuffle && selection.some(kind => routeTurns.includes(kind) || isElevationModule(kind));
   const crossingAttempts = preferInfield && !needsCatalog && !required.has('hairpin') ? 12 : 0;
-  const infieldAttempts = preferInfield ? needsCatalog ? 32 : crossingAttempts + diagonalAttempts + 6 : 0;
+  const infieldAttempts = preferInfield ? needsCatalog ? (route && required.size > 12 ? 54 : 32) : crossingAttempts + diagonalAttempts + 6 : 0;
   const preferredAttempts = expandedAttempts + infieldAttempts;
   for (let pass = 0; pass < attempts + preferredAttempts; pass++) {
     const preferred = pass < preferredAttempts;
@@ -584,9 +587,12 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     const random = makeRandom(seed + attempt * 4099);
     if (needsCatalog) {
       if (!preferred && bestRoute) return bestRoute.route;
-      if (!preferred && bestCatalog) return bestCatalog;
-      const arrangement = !checkInfield ? 0 : attempt < 28 ? 5 + attempt : 1 + attempt % 4;
-      const pieces = catalogRoute(count, lanes, required, random, arrangement);
+      if (!preferred && bestCatalog) {
+        if (route) fitToLandscape(bestCatalog.layout, bestCatalog.network);
+        return bestCatalog;
+      }
+      const arrangement = !checkInfield ? 0 : attempt < 28 ? 5 + attempt : attempt < 32 ? 1 + attempt % 4 : 5 + attempt % 25;
+      const pieces = catalogRoute(count, lanes, required, random, arrangement, Boolean(route));
       if (!pieces) { if (checkInfield) continue; break; }
       const layout: Layout = { name: 'Трасса ' + count + ' × ' + level, pieces, lanes };
       let network = compileLayout(layout);
@@ -596,11 +602,19 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
         && [...required].every(kind => pieces.some(piece => piece.kind === kind))
         && network.courses.every(route => isDriveable(route.points, magnet, true))) {
         const share = infieldShare(network);
-        if (!checkInfield || share >= .18) {
+        if (!route && (!checkInfield || share >= .18)) {
           const fit = fitToLandscape(layout, network);
           if (fit) return fit;
         }
-        if (share > catalogShare) { bestCatalog = { layout, network }; catalogShare = share; }
+        const features = route && infieldFeatures(network, pieces, boardBounds(network));
+        const quality = share + (features ? features.diagonal * .85 + features.bridgeCenter * .066
+          - features.nearest * .16 + Math.min(60, pieces.filter(piece => Math.abs(piece.angle) >= 45).length) * .0025 : 0);
+        if (quality > catalogShare) { bestCatalog = { layout, network }; catalogShare = quality; }
+        if (route && features && features.nearest < .22 && share >= .19 && features.diagonal >= .08
+          && (features.bridgeCenter > .6 || !required.has('bridge'))) {
+          fitToLandscape(layout, network);
+          return { layout, network };
+        }
       }
       reason = network.issue || (!fitsBoard(network, layout.board)
         ? `Компоновка выбранных деталей выходит за пределы площадки ${BOARD_SIZE} × ${BOARD_SIZE} м.`
@@ -863,10 +877,55 @@ function infieldFeatures(network: Network, pieces: Piece[], bounds: ReturnType<t
   return { diagonal: diagonal / network.base.length, inner: inner / network.base.length, nearest, bridges, bridgeCenter };
 }
 
+function infieldPlacementCost(network: Network, pieces: Piece[], bounds: ReturnType<typeof boardBounds>, center: [number, number]) {
+  const content = infieldFeatures(network, pieces, bounds, center);
+  if (content.nearest > .24 || content.inner < .13 || content.diagonal < .06) return Infinity;
+  return content.nearest * 15;
+}
+
+const compatibleBends: readonly Kind[] = ['flat45', 'bank45', 'flat90', 'bank90'];
+
+function reserveBends(plan: Slot[], required: ReadonlySet<Kind>, lanes: number) {
+  const slots = plan.slice();
+  for (const kind of ['flat45', 'bank45'] as const) {
+    if (!required.has(kind) || slots.some(slot => 'piece' in slot && slot.piece.kind === kind)) continue;
+    const other = kind === 'flat45' ? 'bank45' : 'flat45';
+    const available = slots.flatMap((slot, index) => 'piece' in slot && slot.piece.kind === other ? [index] : []);
+    if (available.length <= Number(required.has(other))) return;
+    const slot = slots[available[0]];
+    if ('piece' in slot) slots[available[0]] = { piece: stockPiece(kind, Math.sign(slot.piece.angle)) };
+  }
+  const wanted = (['flat90', 'bank90'] as const).filter(kind => required.has(kind));
+  if (!wanted.length) return slots;
+  const end = compile([stockPiece(wanted[0])], false, lanes).points.at(-1)!;
+  const trim = Math.round(end.position.z / SOCKET_UNIT) - CORNER_CUT;
+  const candidates: { index: number; heading: number; sign: number }[] = [];
+  let heading = 0;
+  for (const [index, slot] of slots.entries()) {
+    if (!('piece' in slot)) continue;
+    const { kind, angle } = slot.piece;
+    const before = slots[index - 1], after = slots[index + 1];
+    if ((kind === 'turn' || kind === 'bank') && before && 'size' in before && before.size >= trim
+      && after && 'size' in after && after.size >= trim) candidates.push({ index, heading, sign: Math.sign(angle) });
+    if (['flat45','bank45','turn','bank','hairpin'].includes(kind)) heading = (heading + angle + 360) % 360;
+  }
+  const first = candidates.find(a => candidates.some(b => b.index > a.index + 2 && b.sign === a.sign && b.heading === (a.heading + 180) % 360));
+  if (!first) return;
+  const second = candidates.find(b => b.index > first.index + 2 && b.sign === first.sign && b.heading === (first.heading + 180) % 360)!;
+  for (const [order, corner] of [first, second].entries()) {
+    slots[corner.index] = { piece: stockPiece(wanted[order % wanted.length], corner.sign) };
+    for (const index of [corner.index - 1, corner.index + 1]) {
+      const slot = slots[index];
+      if ('size' in slot) slots[index] = { size: slot.size - trim };
+    }
+  }
+  return slots;
+}
+
 function* planSections(count: number, level: number, lanes: number, magnet: number, seed: number,
   selection: readonly Kind[], options: RouteOptions, landscape?: WorldPlan): Generator<number, Generated | undefined> {
   const required = new Set(selection);
-  if (count < 24 || [...required].some(kind => routeTurns.includes(kind))) return;
+  if (count < 24 || selection.some(kind => (routeTurns.includes(kind) && !compatibleBends.includes(kind)) || isElevationModule(kind))) return;
   if (lanes === 1 && required.has('shuffle')) throw new Error('Для детали «Перемешивание» нужны две дорожки или больше.');
   const safe = new Set<Kind>();
   const candidates: Kind[] = [...new Set<Kind>(['chicane', 'jump', 'loop', 'barrel', 'spiral', 'vertical', 'asyncLoop', 'taperLoop', ...selection])];
@@ -910,7 +969,8 @@ function* planSections(count: number, level: number, lanes: number, magnet: numb
     const alternatives = [...new Set([sweep, basis, angled])];
     for (const variant of alternatives) {
       if (!variant) continue;
-      const reserved = reserve(variant, required, attempt, lanes);
+      const withBends = reserveBends(variant, required, lanes);
+      const reserved = withBends && reserve(withBends, required, attempt, lanes);
       if (!reserved) continue;
       const minimum = Math.max(count, required.size);
       // Keep the route sockets in place if the first assignment of sections will not fit.
@@ -933,11 +993,8 @@ function* planSections(count: number, level: number, lanes: number, magnet: numb
       const bounds = boardBounds(network);
       const width = bounds.maxX - bounds.minX, height = bounds.maxZ - bounds.minZ;
       const area = width * height;
-      const site = landscape && placeInLandscape(landscape, network, pieces.map(piece => piece.kind), mixedRoute ? position => {
-        const content = infieldFeatures(network, pieces, bounds, position);
-        if (content.nearest > .24 || content.inner < .13 || content.diagonal < .06) return Infinity;
-        return content.nearest * 15;
-      } : undefined);
+      const site = landscape && placeInLandscape(landscape, network, pieces.map(piece => piece.kind),
+        mixedRoute ? position => infieldPlacementCost(network, pieces, bounds, position) : undefined);
       finishBoard(layout, network, site ? site.center : center, options.density);
       const features = infieldFeatures(network, pieces, bounds, layout.board);
       const fillsCenter = features.nearest <= .24 && features.inner >= .13 && features.diagonal >= .06;

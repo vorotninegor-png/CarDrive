@@ -3,7 +3,7 @@ import type { Kind, Piece } from './track';
 import { elevationModules, isElevationModule, oppositeGrade, type TurnModule } from './track-shapes';
 
 export const routeTurns: Kind[] = ['flat45', 'flat90', 'flat135', 'flat180', 'bank45', 'bank90', 'bank135', 'bank180', 'verticalHairpin', 'riseTurn', 'fallTurn', 'mergeTaperTurn', 'doubleLoopExit'];
-export function catalogRoute(count: number, lanes: number, required: ReadonlySet<Kind>, random: () => number, infield = 0) {
+export function catalogRoute(count: number, lanes: number, required: ReadonlySet<Kind>, random: () => number, infield = 0, varied = false) {
   const selected = [...required].filter(kind => routeTurns.includes(kind) || kind === 'hairpin');
   const winding = random() < .5 ? -1 : 1;
   if (infield >= 9 && selected.length > 3) {
@@ -30,6 +30,12 @@ export function catalogRoute(count: number, lanes: number, required: ReadonlySet
     angle += change;
   }
   if (angle !== 180) return undefined;
+  if (varied && corners.length < 3 && count >= 70) {
+    const side = random() < .5 ? winding : -winding;
+    const diagonal = [stockPiece('flat45', side), stockPiece('flat45', -side)];
+    if (random() < .5) corners.push(...diagonal);
+    else corners.unshift(...diagonal);
+  }
   const legs: Piece[][] = corners.map(() => []);
   const opposite: Piece[][] = corners.map(() => []);
   legs[0].push(stockPiece('start'));
