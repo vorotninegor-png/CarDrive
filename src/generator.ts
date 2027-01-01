@@ -1,3 +1,5 @@
+import { placeInLandscape } from './landscape-route';
+import { planWorld, type WorldPlan } from './world-plan';
 import { isElevationModule } from './track-shapes';
 import { randomWorld, type WorldSettings } from './world-layout';
 import { catalogRoute, routeTurns } from './catalog-route';
@@ -468,7 +470,7 @@ export function infieldShare(network: Network) {
 }
 
 function* planExact(count: number, level: number, lanes: number, magnet: number, seed: number,
-  selection: readonly Kind[], legacyShuffle: boolean, attempts: number, world?: WorldSettings, profile: TrackProfile = 'auto'): Generator<number, Generated> {
+  selection: readonly Kind[], legacyShuffle: boolean, attempts: number, world?: WorldSettings, profile: TrackProfile = 'auto', landscape?: WorldPlan): Generator<number, Generated> {
   const required = new Set(selection);
   if (required.has('shuffle') && lanes === 1) throw new Error('Для детали «Перемешивание» нужны две дорожки или больше.');
   if (required.size > count) throw new Error('Увеличьте число элементов, чтобы поместились все выбранные детали.');
@@ -482,8 +484,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
   });
   const unsafe = potential.filter(kind => required.has(kind) && !safe.includes(kind));
   if (unsafe.length) throw new Error('При текущем сцеплении или ширине не подходят детали: ' + unsafe.map(kind => kinds[kind]).join(', ') + '.');
-  const mountainRoad = !legacyShuffle && world?.theme !== undefined
-    && ['alpine', 'snow', 'canyon', 'forest', 'conifer', 'tropical', 'coast', 'plains'].includes(world.theme);
+  const mountainRoad = !legacyShuffle && Boolean(landscape?.natural || world?.theme && ['alpine', 'snow', 'canyon', 'forest', 'conifer', 'tropical', 'coast', 'plains'].includes(world.theme));
   const closedCircuit = !legacyShuffle && (profile === 'circuit' || profile === 'auto' && mountainRoad);
   const roadParts = new Set<Kind>(['short', 'straight', 'long', 'bridge', 'tunnel', 'chicane']);
   const choices = safe.filter(kind => (grades[kind] ?? 1) <= level && kind !== 'wovenLoop' && kind !== 'swapJump'
@@ -492,6 +493,18 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
   let reason = '';
   let bestCatalog: Generated | undefined;
   let catalogShare = -1;
+  let bestRoute: { route: Generated; cost: number } | undefined;
+  let validPlacements = 0;
+  function fitToLandscape(layout: Layout, network: Network) {
+    if (!landscape) return { layout, network };
+    const placement = placeInLandscape(landscape, network, layout.pieces.map(piece => piece.kind));
+    layout.board = placement.center;
+    const naturallyRaised = layout.pieces.some(piece => piece.kind === 'raisedSpan');
+    const cost = placement.cost - infieldShare(network) * 55 - (naturallyRaised && ['alpine', 'snow'].includes(landscape.theme) ? 14 : 0);
+    if (!bestRoute || cost < bestRoute.cost) bestRoute = { route: { layout, network }, cost };
+    validPlacements++;
+    if (validPlacements >= (required.size > 18 ? 1 : count > 1600 ? 2 : 4)) return bestRoute.route;
+  }
   const worldRandom = world && randomWorld(world.seed + ':relief-route');
   const highland = world && world.terrain >= 24 && (['alpine', 'snow', 'canyon', 'forest', 'conifer', 'tropical', 'coast', 'plains'].includes(world.theme)
     || world.theme === 'random' && worldRandom!() < .60);
@@ -515,6 +528,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     yield pass + 1;
     const random = makeRandom(seed + attempt * 4099);
     if (needsCatalog) {
+      if (!preferred && bestRoute) return bestRoute.route;
       if (!preferred && bestCatalog) return bestCatalog;
       const arrangement = !checkInfield ? 0 : attempt < 28 ? 5 + attempt : 1 + attempt % 4;
       const pieces = catalogRoute(count, lanes, required, random, arrangement);
@@ -526,9 +540,11 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
       if (network.closed && fitsBoard(network, layout.board) && firstUnsafeBoost(layout, network, magnet) < 0
         && [...required].every(kind => pieces.some(piece => piece.kind === kind))
         && network.courses.every(route => isDriveable(route.points, magnet, true))) {
-        if (!checkInfield) return { layout, network };
         const share = infieldShare(network);
-        if (share >= .24) return { layout, network };
+        if (!checkInfield || share >= .18) {
+          const fit = fitToLandscape(layout, network);
+          if (fit) return fit;
+        }
         if (share > catalogShare) { bestCatalog = { layout, network }; catalogShare = share; }
       }
       reason = network.issue || (!fitsBoard(network, layout.board)
@@ -552,7 +568,10 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
         const layout: Layout = { name: 'Трасса ' + count + ' × ' + level, pieces: diagonal, lanes };
         const network = compileLayout(layout);
         layout.board = centerBoard(network);
-        if (network.closed && fitsBoard(network, layout.board) && network.courses.every(route => isDriveable(route.points, magnet, true))) return { layout, network };
+        if (network.closed && fitsBoard(network, layout.board) && network.courses.every(route => isDriveable(route.points, magnet, true))) {
+          const fit = fitToLandscape(layout, network);
+          if (fit) return fit;
+        }
       }
     }
     const entry: Piece[] = [];
@@ -595,9 +614,17 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     if (!linked) continue;
     const mandatory = reserve(linked, required, attempt, lanes);
     if (!mandatory) continue;
-    const terrace = closedCircuit && (highland || level >= 7) && level >= 4 ? mandatory.findIndex(slot => 'size' in slot && slot.size >= 84) : -1;
-    const graded = terrace < 0 ? mandatory : mandatory.flatMap((slot, index): Slot[] => {
-      if (index !== terrace || !('size' in slot)) return [slot];
+    const terraceCount = closedCircuit && (highland || level >= 7) && level >= 4
+      ? (landscape && count >= 340 ? 3 : 1) : 0;
+    const terraces = new Set<number>();
+    for (let section = 0; section < terraceCount; section++) {
+      const first = Math.floor(mandatory.length * section / terraceCount);
+      const last = Math.floor(mandatory.length * (section+1) / terraceCount);
+      const at = mandatory.findIndex((slot,index) => index >= first && index < last && 'size' in slot && slot.size >= 84);
+      if (at >= 0) terraces.add(at);
+    }
+    const graded = !terraces.size ? mandatory : mandatory.flatMap((slot, index): Slot[] => {
+      if (!terraces.has(index) || !('size' in slot)) return [slot];
       const margin = Math.floor((slot.size - 64) / 2);
       return [{ size: margin }, ...(['climb', 'raisedSpan', 'descent'] as const).map(kind => ({ piece: stockPiece(kind) })),
         { size: slot.size - margin - 64 }];
@@ -649,7 +676,13 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
         continue;
       }
     }
-    return { layout, network };
+    const fit = fitToLandscape(layout, network);
+    if (fit) return fit;
+  }
+  if (bestRoute) return bestRoute.route;
+  if (bestCatalog) {
+    fitToLandscape(bestCatalog.layout, bestCatalog.network);
+    return bestCatalog;
   }
   throw new RouteExhausted('Не удалось собрать ' + count + ' деталей с заданными условиями на площадке. ' + (reason || 'Попробуйте увеличить число деталей или снять часть отметок.'));
 }
@@ -658,12 +691,14 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
   selection: readonly Kind[] = [], legacyShuffle = false, world?: WorldSettings, profile: TrackProfile = 'auto'): Generator<number, Generated> {
   if (!Number.isInteger(count) || count < MIN_PIECES || count > MAX_PIECES || !Number.isInteger(level) || level < 1 || level > 10
     || !Number.isInteger(lanes) || lanes < 1 || lanes > 4) throw new RangeError('Параметры генерации вне диапазона.');
+  const site = world && !legacyShuffle && world.terrain > 10 && world.theme !== 'empty' ? planWorld(world) : undefined;
+  const landscape = site?.natural ? site : undefined;
   const min = legacyShuffle ? count : Math.max(count, new Set(selection).size);
   const ceiling = count + (legacyShuffle ? 0 : CLOSURE_BUDGET);
   let attempt = 0;
   let failure = '';
   for (let size = min; size <= ceiling; size++) {
-    const candidates = planExact(size, level, lanes, magnet, seed, selection, legacyShuffle, size === count || legacyShuffle ? 30 : 6, world, profile);
+    const candidates = planExact(size, level, lanes, magnet, seed, selection, legacyShuffle, size === count || legacyShuffle ? 30 : 6, world, profile, landscape);
     try {
       let candidate = candidates.next();
       while (!candidate.done) {

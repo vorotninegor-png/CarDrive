@@ -94,11 +94,15 @@ const collections: Record<Exclude<Theme, 'empty' | 'random'>, DecorKind[]> = {
   industrial: ['factory', 'containers', 'containers', 'building', 'fence', 'tyres', 'lamp', 'sign'],
   forest: ['tree', 'tree', 'pine', 'bush', 'fern', 'grass', 'flower', 'rock', 'pond', 'falls'],
 };
+export function resolveTheme(world: WorldSettings) {
+  const choices = Object.keys(collections) as (keyof typeof collections)[];
+  return world.theme === 'random' ? choices[Math.floor(randomWorld(world.seed)() * choices.length)] : world.theme;
+}
 const plants = new Set<DecorKind>(['tree', 'pine', 'bush', 'grass', 'flower', 'reeds', 'fern']);
 export function worldObjects(network: Network, options: WorldSettings, board: [number, number] = [0, 0]) {
   const rng = randomWorld(options.seed);
-  const variants = Object.keys(collections) as (keyof typeof collections)[];
-  const theme = options.theme === 'random' ? variants[Math.floor(rng() * variants.length)] : options.theme;
+  const theme = resolveTheme(options);
+  if (options.theme === 'random') rng();
   if (theme === 'empty' || options.density <= 0) return { theme, objects: [] as Decoration[] };
 
   const free = clearance(network);

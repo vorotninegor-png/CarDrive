@@ -8,7 +8,7 @@ import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { worldEffect, worldTier } from './world-layout';
+import { resolveTheme, worldEffect, worldTier } from './world-layout';
 import { environmentLight } from './environment-light';
 import { worldPost } from './world-post';
 import { grounded } from './terrain-field';
@@ -605,7 +605,9 @@ export function view(host: HTMLElement) {
       selector.geometry.computeBoundingSphere();
       selector.visible = true;
     } else selector.visible = false;
-    camera.position.copy(center).add(new Vector3(radius * .94, radius * 1.22, -radius * 1.01));
+    const coastal = index === undefined && layout.world && resolveTheme(layout.world) === 'coast';
+    camera.position.copy(center).add(new Vector3(radius * (coastal ? -1.08 : .94), radius * (coastal ? .95 : 1.22),
+      radius * (coastal ? -.53 : -1.01)));
     camera.up.set(0, 1, 0);
     camera.far = Math.max(BOARD_SIZE * 1.75, radius * 4);
     camera.updateProjectionMatrix();

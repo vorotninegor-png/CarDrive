@@ -128,3 +128,52 @@ it('connects ordinary stock road to the modeled earth and leaves bridge decks cl
   }
   expect(network.base.points.some(point => kinds[point.piece] === 'bridge' && point.position.y > floor + 3)).toBe(true);
 });
+
+it('plans five distinct biomes, then places a stock race in the available landscape', async () => {
+  const { planWorld } = await import('../src/world-plan');
+  const { placeInLandscape } = await import('../src/landscape-route');
+  const { planTracks } = await import('../src/generator');
+  const { fitsBoard } = await import('../src/board');
+  const { terrainField } = await import('../src/terrain-field');
+  const placements = new Set<string>();
+  for (const theme of ['alpine','conifer','canyon','snow','coast'] as const) {
+    const world = { ...defaults, theme, seed: 'Пять биомов', terrain: 94, quality: 'high' as const };
+    const plan = planWorld(world);
+    expect(plan.natural).toBe(true);
+    expect(Number.isFinite(plan.channelAt(0))).toBe(true);
+    if (theme === 'coast') {
+      expect(plan.heightAt(plan.shore(0)+125,0)).toBeLessThan(1.0);
+      expect(plan.heightAt(plan.shore(0)-160,0)).toBeGreaterThan(16);
+    }
+    const route = planTracks(200, 8, 4, 75, 918, [], false, world, 'circuit');
+    let node = route.next();
+    while (!node.done) node = route.next();
+    const { network, layout } = node.value;
+    placements.add(JSON.stringify(layout.pieces.map(p => p.kind)));
+    expect(network.closed, theme).toBe(true);
+    expect(network.problems.size, theme).toBe(0);
+    expect(fitsBoard(network, layout.board!), theme).toBe(true);
+    expect(layout.board).toEqual(placeInLandscape(plan, network, layout.pieces.map(p => p.kind)).center);
+    const field = terrainField(network, world, theme, layout.board!);
+    if (theme === 'canyon') {
+      expect(field.river).toHaveLength(0);
+      expect(field.dryRiver?.length).toBeGreaterThan(10);
+    } else if (theme === 'snow') {
+      expect(field.lake?.ice).toBe(true);
+    } else if (theme === 'coast') {
+      expect(field.ocean?.coast.length).toBeGreaterThan(100);
+      expect(field.ocean?.level).toBeLessThan(.30);
+    }
+  }
+  expect(placements.size).toBeGreaterThanOrEqual(3);
+}, 30000);
+
+it('fills continuous forest outside a road corridor without crossing the rails', async () => {
+  const { forestCanopy } = await import('../src/forest-canopy');
+  const { network } = buildTrack(40, 4, 2, 75, 17);
+  const trees = forestCanopy('conifer', 'Автодром среди елей', 93, 4, -1260, -1260, 2520,
+    (x,z) => 28 + Math.sin(x/210) * 7 + Math.sin(z/210) * 6, () => true, clearance(network));
+  expect(trees.length).toBeGreaterThan(7000);
+  expect(trees.some(tree => Math.abs(tree.x) > 800 && Math.abs(tree.z) > 800)).toBe(true);
+  expect(trees.every(clearance(network))).toBe(true);
+});

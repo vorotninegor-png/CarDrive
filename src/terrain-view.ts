@@ -12,6 +12,7 @@ import type { Theme, WorldSettings } from './world-layout';
 import { worldEffect, worldTier, randomWorld } from './world-layout';
 import { landscapeNoise } from './terrain-noise';
 import { waterView } from './water-view';
+import { landscapeBridges } from './landscape-bridges';
 import { roadbedSections } from './terrain-roadbed';
 
 const tiles = 6;
@@ -20,7 +21,7 @@ const baseStep = 4;
 const clamp = (n: number) => Math.min(1, Math.max(0, n));
 type FrameLight = Parameters<ReturnType<typeof waterView>['update']>[0];
 
-const dry = new Set<Theme>(['canyon', 'desert', 'coast']);
+const dry = new Set<Theme>(['canyon', 'desert']);
 let atlas: ReturnType<typeof landscapeTextures> | undefined;
 const terrainCache = new WeakMap<Network, { key: string; data: TerrainData }>();
 function terrainMaterial(tier: number, theme: Theme, cloudOffset: { value: number }, cloudStrength: { value: number }, valleyMist: { value: number }) {
@@ -33,6 +34,7 @@ function terrainMaterial(tier: number, theme: Theme, cloudOffset: { value: numbe
     shader.uniforms.surfaceAtlas = { value: maps.surface };
     shader.uniforms.normalAtlas = { value: maps.normal };
     shader.uniforms.arid = { value: dry.has(theme) ? 1 : 0 };
+    shader.uniforms.redStone = { value: theme === 'canyon' ? 1 : 0 };
     shader.uniforms.cloudOffset = cloudOffset;
     shader.uniforms.cloudStrength = cloudStrength;
     shader.uniforms.valleyMist = valleyMist;
@@ -42,7 +44,7 @@ function terrainMaterial(tier: number, theme: Theme, cloudOffset: { value: numbe
       varying vec3 terrainPoint;
       varying vec4 terrainLayer;
       uniform sampler2D albedoAtlas, surfaceAtlas, normalAtlas;
-      uniform float cloudOffset, cloudStrength, valleyMist, arid;
+      uniform float cloudOffset, cloudStrength, valleyMist, arid, redStone;
       vec4 terrainTexture(sampler2D atlas, float layer, vec2 uv) {
         vec2 cell = vec2(mod(layer,4.0), floor(layer/4.0));
         vec2 units = vec2(.25,.5);
@@ -63,8 +65,8 @@ function terrainMaterial(tier: number, theme: Theme, cloudOffset: { value: numbe
       weights /= max(.001, weights.x + weights.y + weights.z);
       float distanceFade = 1.0-smoothstep(220.0,1650.0,distance(cameraPosition,terrainPoint));
       float exposure = clamp(max(terrainLayer.x,(1.0-weights.y)*.65),0.0,1.0);
-      float roadVerge = terrainLayer.w;
-      float baseLayer = arid > .5 ? 4.0 : 0.0;
+      float roadVerge = max(0.0,terrainLayer.w);
+      float baseLayer = arid > .5 || terrainLayer.w < -.13 ? 4.0 : 0.0;
       float upperLayer = terrainLayer.z > .57 ? 5.0 : exposure > .39 ? 2.0 : roadVerge > .28 ? 3.0
         : terrainLayer.y < .33 && arid < .5 ? 1.0 : 7.0;
       vec3 worldPos = terrainPoint*.218;
@@ -82,6 +84,8 @@ function terrainMaterial(tier: number, theme: Theme, cloudOffset: { value: numbe
       vec3 tinted = mix(diffuseColor.rgb, textureColor * (.76 + diffuseColor.rgb*.96), .29 + distanceFade*.64);
       vec2 c = terrainPoint.xz*.0023 + vec2(cloudOffset*.0028,cloudOffset*.0013);
       float cloudShade = smoothstep(.10,.59,sin(c.x+sin(c.y*1.3))*sin(c.y-.7*sin(c.x*.91)));
+      float strata = .5 + .5*sin(terrainPoint.y*.46 + terrainPoint.x*.017 + terrainPoint.z*.012 + mapB.b*.78);
+      tinted *= mix(vec3(1.0), mix(vec3(.91,.67,.49),vec3(1.35,.90,.64),strata), redStone*exposure*.68);
       diffuseColor.rgb = tinted * (.91+.09*pbr.g) * (1.0-cloudShade*cloudStrength);
     `).replace('#include <roughnessmap_fragment>',
       '#include <roughnessmap_fragment>\nroughnessFactor = clamp(pbr.r+.10,.44,1.0);')
@@ -121,16 +125,19 @@ function buildView(data: TerrainData, network: Network, world: WorldSettings, th
   const textureTier = world.textureDetail === undefined ? tier : Math.round(world.textureDetail / 20);
   const cloudOffset = { value: 0 }, cloudStrength = { value: 0 }, valleyMist = { value: 0 };
   const ground = terrainMaterial(textureTier, theme, cloudOffset, cloudStrength, valleyMist);
+  const bridges = landscapeBridges(network, kinds, (x, z) => floor + field.heightAt(x, z));
+  if (bridges.spans) group.add(bridges.mesh);
   const water = waterView(data, floor, worldEffect(world, 'reflections') ? Math.max(4, tier) : Math.min(tier, 3));
   const forest = new Color(groundColor), moss = new Color(dry.has(theme) ? 0xbfa471 : 0x87915a);
   const sediments = new Color(dry.has(theme) ? 0xbb865b : 0x746753);
   const rock = new Color(dry.has(theme) ? 0xa57b60 : 0x8e8a82);
   const snow = new Color(0xe4edf1), shade = new Color(), color = new Color();
   const noise = landscapeNoise(Math.floor(randomWorld(world.seed + ':material')() * 2 ** 32));
+  const native = landform(world.seed, theme, world.terrain, board);
   const { step, left, near, height, divisions, heightAt, roadAt } = field;
   const stride = divisions + 1;
   const trail = new Set<number>();
-  for (const position of [...network.base.points.map(point => point.position), ...data.river, ...(data.stream ?? []), ...(data.lake ? [data.lake] : [])]) {
+  for (const position of [...network.base.points.map(point => point.position), ...data.river, ...(data.dryRiver ?? []), ...(data.ocean?.coast ?? []), ...(data.stream ?? []), ...(data.lake ? [data.lake] : [])]) {
     const point = { position };
     const x = Math.floor((point.position.x - left) / (size * step));
     const z = Math.floor((point.position.z - near) / (size * step));
@@ -141,8 +148,11 @@ function buildView(data: TerrainData, network: Network, world: WorldSettings, th
     const patch = clamp(.5 + noise.fractal(x / 84, z / 84) * 1.24);
     const moisture = clamp(.58 + noise.simplex(x / 128 + 13, z / 106) * .46 - y * .005);
     const stone = clamp((slope - (dry.has(theme) ? .18 : .28)) * 1.85);
-    const snowCover = clamp((y - data.snowline) / 34 + patch * .37 - slope * .35);
-    geology.push(stone, moisture, snowCover, verge);
+    const settled = theme === 'snow' ? (1 - fade((slope - .34)/.42)) * (.56 + .34 * moisture) : 0;
+    const snowCover = Math.max(settled, clamp((y - data.snowline) / 34 + patch * .37 - slope * .35));
+    const beach = theme === 'coast' && y < 5
+      ? 1 - fade(Math.abs(native.shore(z-board[1])+board[0]-x)/56) : 0;
+    geology.push(stone, moisture, snowCover, beach > .10 ? -beach : verge);
     return color.copy(forest).lerp(moss, patch * .62).lerp(sediments, (1 - moisture) * .5)
       .lerp(rock, stone).lerp(snow, snowCover * (theme === 'snow' ? .92 : .80))
       .multiplyScalar(clamp(.96 + concavity * .038 + patch * .12));
@@ -245,7 +255,6 @@ function buildView(data: TerrainData, network: Network, world: WorldSettings, th
   for (let i = divisions; i > 0; i -= baseStep) edge.push(divisions * stride + i);
   for (let j = divisions; j > 0; j -= baseStep) edge.push(j * stride);
   const distant: number[] = [], distantColors: number[] = [], distantFaces: number[] = [], distantGeology: number[] = [];
-  const native = landform(world.seed, theme, world.terrain, board);
   const scales = Array.from({ length: 19 }, (_, i) => 1 + .092 * i);
   for (const [ring, spread] of scales.entries()) for (const [k, index] of edge.entries()) {
     const x = left + index % stride * step, z = near + Math.floor(index / stride) * step;
@@ -314,6 +323,7 @@ function buildView(data: TerrainData, network: Network, world: WorldSettings, th
       bed.geometry.dispose();
       ground.dispose();
       water.dispose();
+      bridges.dispose();
       group.clear();
     },
   };

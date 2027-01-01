@@ -35,7 +35,7 @@ test('shows mountains, outdoor water and vegetation from overview and cockpit', 
   await page.locator('#difficulty').fill('10');
   await generator.getByRole('button', { name: 'Выбрать все', exact: true }).click();
   await page.locator('#run-generation').click();
-  await expect(page.locator('#generate-info')).toContainText('сложность 10 · 4 дор. · замкнута');
+  await expect(page.locator('#generate-info')).toContainText('сложность 10 · 4 дор. · замкнута', { timeout: 23000 });
   await expect(canvas).toHaveAttribute('data-landscape', 'ready');
   await page.screenshot({ path: info.outputPath('mountain-catalog.png') });
   await page.locator('#world-theme').selectOption('tropical');

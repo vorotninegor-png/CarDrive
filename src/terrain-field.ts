@@ -3,15 +3,17 @@ import { BOARD_SIZE } from './board';
 import { randomWorld, type Theme, type WorldSettings } from './world-layout';
 import { erodeTerrain } from './terrain-noise';
 import { fade, landform } from './landform';
+import { planWorld } from './world-plan';
 import type { Kind } from './track';
 
 const divisions = 288;
 const stride = divisions + 1;
 const step = BOARD_SIZE / divisions;
 type WaterPoint = { x: number; z: number; width: number; level?: number };
-export type Lake = { x: number; z: number; radiusX: number; radiusZ: number; level: number };
+export type Lake = { x: number; z: number; radiusX: number; radiusZ: number; level: number; ice?: boolean };
+export type Ocean = { coast: { x: number; z: number }[]; level: number };
 export type TerrainInput = { samples: Float32Array; seed: string; terrain: number; theme: Theme; board: [number, number]; floor: number };
-export type TerrainData = { height: Float32Array; roadDistance: Float32Array; river: WaterPoint[]; stream?: WaterPoint[]; lake?: Lake; left: number; near: number; snowline: number };
+export type TerrainData = { height: Float32Array; roadDistance: Float32Array; river: WaterPoint[]; stream?: WaterPoint[]; lake?: Lake; dryRiver?: WaterPoint[]; ocean?: Ocean; frost?: boolean; left: number; near: number; snowline: number };
 export const grounded = new Set<Kind>(['start','short','straight','long','turn','bank','hairpin','flat45','flat90','flat135','flat180',
   'bank45','bank90','bank135','bank180','climb','descent','steepClimb','steepDescent','riseTurn','fallTurn','levelLink','boost','shuffle','wave','chicane']);
 const wetlands = new Set<Theme>(['alpine', 'snow', 'forest', 'conifer', 'canyon', 'coast', 'plains', 'tropical']);
@@ -25,7 +27,7 @@ export function terrainInput(network: Network, world: WorldSettings, theme: Them
       if (s - last < 2.8) continue;
       last = s;
       samples.push(p.x, p.z, gap ? floor : p.y - Math.abs(right.y) * .93, gap ? 1 : 0,
-        !gap && up.y > .84 && kinds && grounded.has(kinds[piece]) ? 1 : 0);
+        !gap && up.y > .84 && kinds && grounded.has(kinds[piece]) ? 1 : 0, kinds?.[piece] === 'bridge' ? 1 : 0);
     }
   }
   return { samples: Float32Array.from(samples), seed: world.seed, terrain: world.terrain, theme, board, floor };
@@ -47,7 +49,8 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor }: Te
   const benchDistance = new Float32Array(stride ** 2).fill(Infinity);
   const search = Math.ceil(gradingRadius / step);
   const ceiling = new Float32Array(stride ** 2).fill(Infinity);
-  for (let at = 0; at < samples.length; at += 5) {
+  const bridgeClearance = new Float32Array(stride ** 2);
+  for (let at = 0; at < samples.length; at += 6) {
     const x = samples[at], z = samples[at + 1], y = samples[at + 2];
     const col = Math.round((x - left) / step), row = Math.round((z - near) / step);
     const solid = samples[at + 4] === 1;
@@ -58,6 +61,7 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor }: Te
         const distance = Math.hypot(left + i * step - x, near + j * step - z);
         if (distance > gradingRadius) continue;
         distances[index] = Math.min(distances[index], distance);
+        if (samples[at + 5] && distance < 15) bridgeClearance[index] = Math.max(bridgeClearance[index], clearance);
         const setback = samples[at + 3] ? 25 : solid ? 13 : 21;
         if (solid && distance < benchDistance[index]) { benchDistance[index] = distance; bench[index] = clearance; }
         const cut = Math.max(0, distance - setback);
@@ -70,6 +74,7 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor }: Te
   const rng = randomWorld(seed + ':water');
   const { amplitude, high, phaseX, phaseZ, noise, height: natural } = landform(seed, theme, terrain, board);
   const height = new Float32Array(distances.length);
+  const landscape = planWorld({ theme, terrain, seed, quality: 'high', density: 0, foliage: 0, time: 'day', weather: 'clear' });
   if (!amplitude) return { height, roadDistance: distances, river: [], left, near, snowline: Infinity };
   for (let j = 0; j <= divisions; j++) for (let i = 0; i <= divisions; i++) {
     height[j * stride + i] = natural(left + i * step, near + j * step);
@@ -85,10 +90,11 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor }: Te
   const river: WaterPoint[] = [];
   let lake: Lake | undefined;
   let stream: WaterPoint[] | undefined;
+  const plannedCrossing = (x: number, z: number) => probe(bridgeClearance, x, z) > 2.9 && probe(ceiling, x, z) > 2.6;
   if (terrain > 10 && wetlands.has(theme)) {
     // Look for a continuous corridor free of rails, preferring natural valleys and nearby water.
     let best = -Infinity;
-    for (const offset of [.32, -.32, .40, -.40, .23, -.23, .14, -.14]) {
+    for (const offset of [0, -.046, .046, .32, -.32, .40, -.40, .23, -.23, .14, -.14]) {
       let segment: WaterPoint[] = [];
       let cost = 0;
       const save = () => {
@@ -101,13 +107,15 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor }: Te
       for (let j = 6; j < divisions - 6; j++) {
         const z = near + j * step;
         const sway = noise.perlin(phaseX, j / 43 + phaseZ) + noise.perlin(phaseX + 8, j / 17 + phaseZ) * .22;
-        const desired = board[0] + offset * BOARD_SIZE + 121 * sway;
+        const planned = landscape.channelAt(z - board[1]);
+        const desired = Math.abs(offset) < .1 && Number.isFinite(planned)
+          ? board[0] + planned + offset * BOARD_SIZE : board[0] + offset * BOARD_SIZE + 121 * sway;
         const width = 8.5 + 6.5 * (noise.simplex(j / 35 + phaseX, phaseZ) + 1) / 2;
         const current = previousX ?? desired;
         let x: number | undefined, bestLocal = Infinity;
         for (const shift of [0, -3.2, 3.2, -6.4, 6.4]) {
           const candidate = current + shift;
-          if (probe(distances, candidate, z) <= width + 31) continue;
+          if (probe(distances, candidate, z) <= width + 31 && !plannedCrossing(candidate, z)) continue;
           const downriver = probe(height, candidate, z) + probe(height, candidate, z + step * 3) * .31;
           const score = downriver + Math.abs(candidate - desired) * .21 + Math.abs(shift) * .66;
           if (score < bestLocal) { x = candidate; bestLocal = score; }
@@ -123,10 +131,12 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor }: Te
     const smoothed = river.map((point, index) => {
       const x = (river[Math.max(0,index-2)].x + 2 * river[Math.max(0,index-1)].x + 4 * point.x
         + 2 * river[Math.min(river.length-1,index+1)].x + river[Math.min(river.length-1,index+2)].x) / 10;
-      return probe(distances, x, point.z) > point.width + 26 ? { ...point, x } : point;
+      return probe(distances, x, point.z) > point.width + 26 || plannedCrossing(x, point.z) ? { ...point, x } : point;
     });
     river.splice(0, river.length, ...smoothed);
-    const middle = Math.floor(river.length * (.26 + rng() * .33));
+    const middle = landscape.lake && river.length ? river.reduce((best,p,i) =>
+      Math.abs(p.z - board[1] - landscape.lake!.z) < Math.abs(river[best].z - board[1] - landscape.lake!.z) ? i : best, 0)
+      : Math.floor(river.length * (.26 + rng() * .33));
     const lakeIndex = river.reduce((best, point, index) => {
       if (index < river.length * .16 || index > river.length * .84) return best;
       const score = (p: WaterPoint, i: number) => probe(distances, p.x, p.z) - Math.abs(i - middle) * .68
@@ -136,8 +146,8 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor }: Te
     const lakeCenter = river[lakeIndex];
     if (lakeCenter && theme !== 'canyon') {
       const maxRadius = probe(distances, lakeCenter.x, lakeCenter.z) - 16;
-      const radius = Math.min(theme === 'coast' ? 100 : 63, maxRadius * .63);
-      if (radius > 14) lake = { x: lakeCenter.x, z: lakeCenter.z, radiusX: radius, radiusZ: radius * 1.33, level: .60 };
+      const radius = Math.min(theme === 'snow' ? 162 : theme === 'coast' ? 100 : 88, maxRadius * .70);
+      if (radius > 14) lake = { x: lakeCenter.x, z: lakeCenter.z, radiusX: radius, radiusZ: radius * 1.33, level: .60, ice: theme === 'snow' };
     }
     for (const [i, point] of river.entries()) {
       // The visible bed is a descending watercourse, with a level reach through the lake.
@@ -168,7 +178,7 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor }: Te
       }
     }
   }
-  if (river.length > 32 && ['alpine', 'tropical', 'snow', 'canyon'].includes(theme)) {
+  if (river.length > 32 && ['alpine', 'tropical', 'snow', 'coast'].includes(theme)) {
     const candidates = river.filter((_, i) => i > 8 && i < river.length - 8 && i % 10 === 0)
       .flatMap(p => [-1, 1].map(side => ({ p, side, height: probe(height, p.x + side * 79, p.z + 26) })))
       .filter(({ p, side, height }) => height > 12 && (!lake || Math.hypot(p.x - lake.x, p.z - lake.z) > lake.radiusZ * 1.5)
@@ -194,7 +204,15 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor }: Te
       }
     }
   }
-  return { height, roadDistance: distances, river, stream, lake, left, near, snowline: theme === 'snow' ? amplitude * .16 : theme === 'alpine' ? amplitude * .79 + 12 : Infinity };
+  const ocean = theme === 'coast' ? {
+    level: .27,
+    coast: Array.from({ length: 233 }, (_, i) => {
+      const z = board[1] + (i - 116) * step * 3;
+      return { x: board[0] + landscape.shore(z - board[1]), z };
+    }),
+  } : undefined;
+  return { height, roadDistance: distances, river: theme === 'canyon' ? [] : river, dryRiver: theme === 'canyon' ? river : undefined,
+    stream, lake, ocean, frost: theme === 'snow', left, near, snowline: theme === 'snow' ? amplitude * .16 : theme === 'alpine' ? amplitude * .79 + 12 : Infinity };
 }
 
 export function readTerrain(data: TerrainData) {

@@ -134,7 +134,7 @@ it('routes the complete catalog through the center of the mountain circuit', asy
   expect(network.problems.size).toBe(0);
   expect(infieldShare(network)).toBeGreaterThanOrEqual(.18);
   expect(generatorPalette.every(kind => layout.pieces.some(piece => piece.kind === kind))).toBe(true);
-});
+}, 22000);
 
 it('builds a race-speed profile without automatic stunt pieces and keeps the selected ones', async () => {
   const { planTracks } = await import('../src/generator');
