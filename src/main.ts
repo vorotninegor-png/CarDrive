@@ -1,6 +1,6 @@
 
 import { worldAudio } from './world-audio';
-import { clearance as decorClearance, decorNames, defaults, parseWorld, randomWorld, themes, type Decoration } from './world-layout';
+import { clearance as decorClearance, decorNames, defaults, parseWorld, randomWorld, themes, worldEffects, worldPresets, type WorldEffect, type Decoration } from './world-layout';
 import { isTurnModule } from './track-shapes';
 import { autoClose, kinds, generatorPalette, editorPalette, MAX_PIECES, type Layout, type Piece } from './track';
 import { buildTrack, planTracks, trackSeed } from './generator';
@@ -717,13 +717,34 @@ function start() {
   const worldValues = { theme: worldSelect, seed: input('world-seed'), density: input('world-density'),
     foliage: input('world-foliage'), terrain: input('world-terrain'),
     time: find<HTMLSelectElement>('world-time'), weather: find<HTMLSelectElement>('world-weather'), quality: find<HTMLSelectElement>('world-quality') };
+  worldValues.quality.replaceChildren(...Object.entries(worldPresets).map(([id, title]) => new Option(title, id)));
   let savedWorld = defaults;
   try { savedWorld = parseWorld(JSON.parse(setting('world') ?? 'null')) ?? defaults; } catch {}
   for (const [key, element] of Object.entries(worldValues)) element.value = String(savedWorld[key as keyof typeof savedWorld]);
+  const distance = input('world-distance'), textureDetail = input('world-texture-detail');
+  if (savedWorld.distance !== undefined) distance.value = String(savedWorld.distance);
+  if (savedWorld.textureDetail !== undefined) textureDetail.value = String(savedWorld.textureDetail);
+  let customDistance = savedWorld.distance !== undefined, customTextureDetail = savedWorld.textureDetail !== undefined;
+  distance.oninput = () => { customDistance = true; };
+  textureDetail.oninput = () => { customTextureDetail = true; };
+  const advancedEffects = (Object.entries(worldEffects) as [WorldEffect, string][]).map(([effect, title]) => {
+    const label = document.createElement('label');
+    const select = document.createElement('select');
+    select.replaceChildren(new Option('По пресету', ''), new Option('Включено', 'on'), new Option('Выключено', 'off'));
+    const saved = savedWorld.effects?.[effect];
+    select.value = saved === undefined ? '' : saved ? 'on' : 'off';
+    label.append(title, select);
+    find('world-effects-list').append(label);
+    return { effect, select };
+  });
   function worldSettings(fallback: string) {
     const { density, foliage, terrain, theme, seed, time, weather, quality } = worldValues;
     const values = parseWorld({ theme: theme.value, seed: seed.value.trim(), density: density.valueAsNumber, foliage: foliage.valueAsNumber,
-      terrain: terrain.valueAsNumber, time: time.value, weather: weather.value, quality: quality.value }) ?? defaults;
+      terrain: terrain.valueAsNumber, time: time.value, weather: weather.value, quality: quality.value,
+      distance: customDistance ? distance.valueAsNumber : undefined,
+      textureDetail: customTextureDetail ? textureDetail.valueAsNumber : undefined,
+      effects: Object.fromEntries(advancedEffects.filter(item => item.select.value)
+        .map(item => [item.effect, item.select.value === 'on'])) }) ?? defaults;
     rememberSetting('world', JSON.stringify(values));
     return { ...values, seed: values.seed || fallback };
   }

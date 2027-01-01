@@ -63,3 +63,23 @@ it('grades alpine terrain beneath an elevated circuit without covering the lowes
   }
   expect(risesAlongTrack).toBe(true);
 });
+
+it('builds different seeded ridgelines and water bodies while preserving the jump corridor', async () => {
+  const { terrainField } = await import('../src/terrain-field');
+  const { network, layout } = buildTrack(100, 8, 4, 75, 918, ['swapJump']);
+  const world = { ...defaults, theme: 'tropical' as const, seed: 'Побережье 29', terrain: 94, quality: 'extreme' as const,
+    textureDetail: 90, effects: { clouds: false, reflections: true } };
+  const land = terrainField(network, world, world.theme, layout.board!);
+  const other = terrainField(network, { ...world, seed: 'Побережье 30' }, world.theme, layout.board!);
+  expect(land.height).not.toEqual(other.height);
+  expect(land.river.length).toBeGreaterThan(30);
+  expect(land.lake).toBeDefined();
+  expect(land.heightAt(land.lake!.x, land.lake!.z)).toBeLessThan(land.lake!.level);
+  for (const point of network.base.points.filter(point => point.gap)) {
+    expect(land.heightAt(point.position.x, point.position.z)).toBeLessThan(.02);
+  }
+  const restored = parseLayout(JSON.stringify({ format: 'cardrive-track-1', ...layout, world }));
+  expect(restored.world?.quality).toBe('extreme');
+  expect(restored.world?.effects).toEqual({ clouds: false, reflections: true });
+  expect(restored.world?.textureDetail).toBe(90);
+});

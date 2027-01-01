@@ -8,6 +8,9 @@ import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { worldEffect, worldTier } from './world-layout';
+import { environmentLight } from './environment-light';
+import { worldPost } from './world-post';
 import { skyView } from './sky-view';
 import { surfaceGrain } from './surface-texture';
 import { worldView } from './world-view';
@@ -139,8 +142,15 @@ export function view(host: HTMLElement) {
   key.shadow.radius = 3;
   renderer.shadowMap.type = PCFShadowMap;
   scene.add(key.target);
-  scene.add(key, rim, new HemisphereLight(0xfff3e7, 0x605c58, 1.65));
+  const hemisphere = new HemisphereLight(0xfff3e7, 0x605c58, 1.65);
+  const sunDirection = new Vector3();
+  const whiteSun = new Color(0xfff4e3), warmSun = new Color(0xffbc8a);
+  const daySky = new Color(0xbfddeb), duskSky = new Color(0xe0b7a0), nightSky = new Color(0x273c65);
+  const cool = new Color(0xbdd7fa), warm = new Color(0xf6c29f);
+  const environment = environmentLight(renderer);
+  scene.add(key, rim, hemisphere);
   const camera = new PerspectiveCamera(63, 1, .045, 900);
+  const post = worldPost(renderer, scene, camera);
   const splitCameras = Array.from({ length: 4 }, () => new PerspectiveCamera(63, 1, .045, 710));
   const splitTracked = new Set<number>();
   const viewportSize = new Vector2();
@@ -568,18 +578,39 @@ export function view(host: HTMLElement) {
     const activeCameras = split ? splitCameras.slice(0, split.modes.length) : [camera];
     if (!split) splitTracked.clear();
     models.forEach((toy, i) => toy.paint.color.setHex(split?.colors[i] ?? carColors[i]));
-    const time = world.frame(camera.position, dt, layout, overview, worldEffects,
-      split ? activeCameras.map(view => view.position) : undefined);
-    const sunlight = layout.world?.time === 'cycle' ? .5 + .5 * Math.cos(time / 24)
-      : layout.world?.time === 'night' ? .09 : layout.world?.time === 'sunset' ? .53 : 1;
-    key.intensity = .32 + 2.08 * sunlight;
-    const landscape = layout.world?.theme && layout.world.theme !== 'empty';
-    ambience.setHex(0x121e3a).lerp(tint.setHex(layout.world?.time === 'sunset' ? 0xdba581 : landscape ? 0xc2d9e9 : 0x73716f), sunlight);
+    const positions = activeCameras.map(view => view.position);
+    const landscapeStatus = world.ready ? 'ready' : 'loading';
+    if (renderer.domElement.dataset.landscape !== landscapeStatus) renderer.domElement.dataset.landscape = landscapeStatus;
+    const time = world.frame(camera.position, dt, layout, overview, worldEffects, positions, frameAverage);
+    const settings = layout.world;
+    const tier = worldTier(settings?.quality);
+    const landscape = Boolean(settings && settings.theme !== 'empty');
+    const cycle = settings?.time === 'cycle';
+    const sunset = settings?.time === 'sunset';
+    const sunlight = cycle ? .06 + .94 * Math.max(0, .22 + .78 * Math.cos(time / 24))
+      : settings?.time === 'night' ? .07 : sunset ? .57 : 1;
+    const foggy = worldEffects && settings?.weather === 'fog';
+    const weather = settings?.weather === 'rain' || settings?.weather === 'snow' ? .71 : 1;
+    const elevation = sunset ? .17 : sunlight < .17 ? .14 : .29 + sunlight * .49;
+    const azimuth = cycle ? .76 + time / 39 : .76;
+    sunDirection.set(-Math.cos(azimuth), elevation, Math.sin(azimuth)).normalize();
+    const dusk = sunset || cycle && sunlight < .65 && sunlight > .20;
+    key.color.copy(landscape && dusk ? warmSun : whiteSun);
+    key.intensity = landscape ? (.15 + 2.18 * sunlight) * weather : 2.4;
+    hemisphere.color.copy(landscape ? dusk ? warm : cool : whiteSun);
+    hemisphere.intensity = landscape ? (.24 + sunlight * .85) * (.79 + weather * .21) : 1.65;
+    rim.intensity = landscape ? .14 + sunlight * .19 : .65;
+    if (landscape) ambience.copy(nightSky).lerp(dusk ? duskSky : daySky, Math.min(1, sunlight * 1.27));
+    else ambience.setHex(0x73716f);
     (scene.background as Color).copy(ambience);
     mist.color.copy(ambience);
-    mist.density = worldEffects && layout.world?.weather === 'fog' ? .016 : .003;
+    if (landscape && tier >= 2 && !split && worldEffects) {
+      scene.environment = environment(sunlight);
+      scene.environmentIntensity = .43;
+    } else scene.environment = null;
+    renderer.toneMappingExposure = landscape && worldEffect(settings, 'grading') ? (dusk ? 1.24 : .99 + sunlight * .11) : 1.12;
+    if (dt > 0) frameAverage += (dt - frameAverage) * .045;
     if (automatic && scale === null && dt > 0) {
-      frameAverage += (dt - frameAverage) * .045;
       if (++qualityFrames >= 105) {
         qualityFrames = 0;
         const target = frameAverage > .024 ? Math.max(.6, autoScale - .12)
@@ -687,7 +718,10 @@ export function view(host: HTMLElement) {
       grid.position.z = Math.round(p.position.z / 100) * 100;
       grid.position.y = Math.min(-.67, p.position.y - .67);
     }
-    mist.density = mode === 'free' ? Math.min(.002, .45 / Math.max(1, lastOrbitDistance)) : .0022;
+    mist.density = landscape ? mode === 'free'
+      ? Math.min(foggy ? .007 : .0019, (foggy ? .89 : .32) / Math.max(1, lastOrbitDistance))
+      : foggy ? .010 : settings?.weather === 'rain' ? .0042 : .0019
+      : mode === 'free' ? Math.min(.002, .45 / Math.max(1, lastOrbitDistance)) : .0022;
     outline.visible = !layout.board && mode === 'free' && lastOrbitDistance > 550 && course.points.length > 1;
     const visibleRadius = mode === 'free' ? (lastOrbitDistance > 300 ? 24000 : 660) : 590;
     for (const chunk of chunks) {
@@ -702,19 +736,22 @@ export function view(host: HTMLElement) {
       chunk.low.visible = visible && !high;
     }
     const dynamicShadows = Boolean(!split && landscape && worldEffects && !overview && detail && !mobile && sunlight > .25
-      && layout.world?.quality === 'high');
+      && worldEffect(settings, 'shadows') && frameAverage < .045);
     renderer.shadowMap.enabled = dynamicShadows;
     key.castShadow = dynamicShadows;
-    const sunAzimuth = layout.world?.time === 'cycle' ? time / 24 : .76;
-    key.position.set(-41 * Math.cos(sunAzimuth), 55 * sunlight + 13, 41 * Math.sin(sunAzimuth));
+    key.position.copy(sunDirection).multiplyScalar(77);
     if (dynamicShadows) {
       key.target.position.set(Math.round(camera.position.x * 4) / 4, camera.position.y - 2, Math.round(camera.position.z * 4) / 4);
       key.position.add(key.target.position);
     } else key.target.position.set(0, 0, 0);
-    sky.mesh.visible = Boolean(landscape);
-    if (sky.mesh.visible) sky.frame(camera.position, sunlight, time, ambience, worldEffects && !overview && layout.world?.quality === 'high');
+    sky.mesh.visible = landscape;
+    const clouds = landscape && worldEffects && worldEffect(settings, 'clouds');
+    if (sky.mesh.visible) sky.frame(camera.position, sunlight, time, ambience, clouds, sunDirection, foggy);
+    world.light(positions, { direction: sunDirection, sky: ambience, daylight: sunlight, time }, frameAverage, mode === 'free', worldEffects);
     if (!split) {
-      renderer.render(scene, camera);
+      if (!(settings && landscape && worldEffects && !mobile && post.render(settings, overview, frameAverage, ('speed' in driver && typeof driver.speed === 'number' && driver.speed > 5)))) {
+        renderer.render(scene, camera);
+      }
       return;
     }
     renderer.getSize(viewportSize);
@@ -732,7 +769,7 @@ export function view(host: HTMLElement) {
       renderer.setViewport(x, y, width, height);
       renderer.setScissor(x, y, width, height);
       models[index].car.visible = split.modes[index] !== 'first';
-      if (sky.mesh.visible) sky.frame(view.position, sunlight, time, ambience, worldEffects && layout.world?.quality === 'high');
+      if (sky.mesh.visible) sky.frame(view.position, sunlight, time, ambience, clouds, sunDirection, foggy);
       world.weather(view.position, layout, worldEffects);
       renderer.render(scene, view);
       models[index].car.visible = true;

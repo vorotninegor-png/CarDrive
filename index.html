@@ -161,7 +161,13 @@
       <label>Сложность рельефа <input id="world-terrain" type="range" min="0" max="100"></label>
       <label>Время суток <select id="world-time"><option value="day">День</option><option value="sunset">Закат</option><option value="night">Ночь</option><option value="cycle">Смена дня и ночи</option></select></label>
       <label>Погода <select id="world-weather"><option value="clear">Ясно</option><option value="fog">Туман</option><option value="rain">Дождь</option><option value="snow">Снег</option></select></label>
-      <label>Качество окружения <select id="world-quality"><option value="high">Высокое</option><option value="low">Низкое</option></select></label>
+      <label>Качество окружения <select id="world-quality"></select></label>
+      <details class="world-details">
+        <summary>Дополнительная графика</summary>
+        <label>Дальность <input id="world-distance" type="range" min="0" max="100" value="60"></label>
+        <label>Детализация материала <input id="world-texture-detail" type="range" min="0" max="100" value="65"></label>
+        <div id="world-effects-list"></div>
+      </details>
       <button id="apply-world" type="button">Обновить окружение текущей трассы</button>
     </details>
     <fieldset class="generation-parts">

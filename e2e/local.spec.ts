@@ -17,6 +17,9 @@ for (const players of [2, 3, 4]) test('offline split screen for ' + players + ' 
   const gas = ['w', 'ArrowUp', 'i', 't'].slice(0, players);
 
   if (players === 4) {
+    await page.locator('#local-setup').getByText('Окружение', { exact: true }).click();
+    await page.locator('#local-theme').selectOption('alpine');
+    await page.locator('#local-world-quality').selectOption('medium');
     await page.locator('#local-check summary').click();
     await page.getByRole('button', { name: 'Проверить сочетание' }).click();
     for (const key of gas) await page.keyboard.down(key);
@@ -32,6 +35,7 @@ for (const players of [2, 3, 4]) test('offline split screen for ' + players + ' 
   const panes = page.locator('.local-pane');
   await expect(panes).toHaveCount(players, { timeout: 35000 });
   await expect(page.locator('#scene canvas')).toHaveCount(1);
+  await expect(page.locator('#scene canvas')).toHaveAttribute('data-landscape', 'ready');
   const boxes = await Promise.all((await panes.all()).map(pane => pane.boundingBox()));
   expect(boxes[0]!.x).toBeLessThan(boxes[1]!.x);
   expect(boxes[0]!.y).toBe(boxes[1]!.y);

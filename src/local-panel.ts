@@ -5,7 +5,7 @@ import { compileLayout, type Network } from './network';
 import { botDifficulty } from './opponent';
 import { raceMap } from './race-map';
 import { rgbClient } from './rgb-client';
-import { defaults, parseWorld, themes } from './world-layout';
+import { defaults, parseWorld, themes, worldPresets } from './world-layout';
 import type { Layout } from './track';
 import type { view } from './view';
 
@@ -221,6 +221,8 @@ export function localPanel(graphics: ReturnType<typeof view>, hooks: {
     if (race.done && results.hidden) finishRows();
   }
 
+  field('world-quality').replaceChildren(...Object.entries(worldPresets).map(([key, name]) => new Option(name, key)));
+  field('world-quality').value = 'low';
   field('theme').replaceChildren(...Object.entries(themes).map(([key, name]) => new Option(name, key)));
   for (const id of ['players', 'lanes', 'track']) field(id).onchange = () => {
     stopCheck();

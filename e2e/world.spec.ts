@@ -25,12 +25,13 @@ test('rebuilds scenery repeatedly in landscape and samples mobile frame time', a
     await page.locator('#world-theme').selectOption(theme);
     await page.locator('#apply-world').tap();
     await expect(page.locator('#generate-info')).toHaveText('Окружение обновлено.');
+    await expect(page.locator('#scene canvas')).toHaveAttribute('data-landscape', 'ready');
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   }
   await apply('forest');
   await apply('circuit');
   const before = await heap();
-  for (const theme of ['snow', 'city', 'industrial', 'alpine', 'canyon', 'forest', 'circuit']) await apply(theme);
+  for (const theme of ['snow', 'coast', 'industrial', 'alpine', 'canyon', 'forest', 'conifer', 'desert', 'plains', 'tropical', 'circuit']) await apply(theme);
   const retained = (await heap()) - before;
   expect(retained).toBeLessThan(32 * 1024 * 1024);
 
