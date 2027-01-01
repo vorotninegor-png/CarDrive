@@ -1,3 +1,5 @@
+import { defaultBiome, habitat, natureDefaults, planBiomes, type NatureSettings } from './biomes';
+import { natureChunk, naturePlacement, type NaturalObject } from './nature-placement';
 import { BOARD_SIZE, LEGACY_BOARD_SIZE } from './board';
 import {
   BoxGeometry, BufferGeometry, CanvasTexture, CircleGeometry, Color, ConeGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group,
@@ -8,14 +10,14 @@ import { naturalShapes } from './vegetation';
 import { terrainView } from './terrain-view';
 import type { Network } from './network';
 import type { Layout } from './track';
-import { clearance, randomWorld, worldObjects, worldTier, type DecorKind, type Theme } from './world-layout';
+import { clearance, randomWorld, worldObjects, worldTier, type DecorKind, type Decoration, type Theme } from './world-layout';
 
 const ground: Record<Theme, number> = {
   empty: 0xdfd7ce, circuit: 0x6e7853, city: 0x29354a, alpine: 0x667759, canyon: 0xb68b60,
   snow: 0xb8c3c6, industrial: 0x77766c, forest: 0x68844b, conifer: 0x6b794b,
   plains: 0x8e9958, coast: 0x788749, tropical: 0x637f41, desert: 0xc3a478, random: 0xdfd7ce,
 };
-const shapes = { ...naturalShapes(), silhouette: canopyGeometry(),
+const shapes = { ...naturalShapes(), silhouette: canopyGeometry(), broadSilhouette: canopyGeometry(), palmSilhouette: canopyGeometry(), snowSilhouette: canopyGeometry(),
   block: new BoxGeometry(), cone: new ConeGeometry(.5, 1, 7), stone: new IcosahedronGeometry(.6, 0),
   pillar: new CylinderGeometry(.5, .5, 1, 10), boulder: new IcosahedronGeometry(.6, 1),
   lettering: new PlaneGeometry(1, 1),
@@ -81,6 +83,50 @@ function model(kind: DecorKind, theme: Theme, variant: boolean, low = false): Pr
   }
 }
 
+const conifers = new Set(['pine','spruce','fir']);
+const trees = new Set([...conifers,'oak','birch','maple','palm']);
+function naturalModel(object:NaturalObject, lod: 'near'|'far'|'horizon'|undefined): Primitive[] {
+  const {form, biome, tint, age} = object;
+  const palette = biome==='autumn' ? [0xd37732,0xc44b23,0xfac450,0xd0a653] :
+    biome==='snow' ? [0xdceaea,0xb0c3bd,0xcbd7d3,0xe7eef2] :
+    biome==='canyon' ? [0xc49163,0xc8a779,0xb78b5e,0xbc925a] :
+    biome==='tropical' ? [0x94a659,0x74964b,0xa6bc70,0x95bc81] :
+    [0xaaa86d,0x9eac73,0xb1b784,0x92a476];
+  const hue=palette[Math.min(palette.length-1,Math.floor(tint*palette.length))];
+  const low=lod==='far';
+  if(lod==='horizon'){
+    const shape=form==='palm'?'palmSilhouette':conifers.has(form)?(biome==='snow'?'snowSilhouette':'silhouette'):'broadSilhouette';
+    return [[shape,hue,0,0,0,1.28,1.04,1.28]];
+  }
+  if(form==='palm') return [[low?'lowPalmWood':'palmWood',0xc5aa83,0,0,0,1,1,1],[low?'lowPalmLeaves':'palmLeaves',hue,0,0,0,1,1,1]];
+  if(conifers.has(form)){
+    const style = form==='fir' || form==='spruce' && age>.55;
+    const crown=form==='pine' ? 1.05 : .82;
+    return [[low?'lowPineWood':style?'firWood':'pineWood',0xae9a86,0,0,0,crown,1,crown],
+      [low?'lowPineLeaves':style?'firLeaves':'pineLeaves',hue,0,0,0,crown,1,crown]];
+  }
+  if(form==='maple' && !low) return [['mapleWood',0xae876b,0,0,0,1,1,1],['mapleLeaves',hue,0,0,0,1.07,.94,1.07]];
+  if(form==='oak'||form==='birch'||form==='maple'){
+    const parts=model('tree',habitat[biome].theme,form==='birch',low);
+    parts[1][1]=hue;
+    return parts;
+  }
+  switch(form){
+    case 'rock': case 'ridge': return model(form,habitat[biome].theme,tint>.5);
+    case 'bloom': return model('flower',habitat[biome].theme,tint>.52);
+    case 'reeds': case 'fern': case 'bush': case 'grass': {
+      const parts=model(form,habitat[biome].theme,tint>.5);
+      parts[0][1]=hue;
+      return parts;
+    }
+    case 'twigs': return [['root',0x7d6348,0,0,0,.68,.24,.68]];
+    case 'litter': return [['litter',hue,0,.028,0,1,1,1]];
+    case 'vines': return [['shrub',hue,0,0,0,.94,1.17,.83],['vines',hue,0,.09,.36,.93,1.08,1.1]];
+    case 'snag': case 'log': case 'stump': case 'root': case 'mushrooms': case 'moss': case 'drift':
+      return [[form,0xe2ddd4,0,0,0,1,1,1]];
+    default: return [];
+  }
+}
 function needleMap(){
   const canvas=document.createElement('canvas');
   canvas.width=canvas.height=256;
@@ -123,12 +169,15 @@ export function worldView() {
   const shadowMaterial = new MeshBasicMaterial({ color: 0x25231e, transparent: true, opacity: .20, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1 });
   const foliage = material.clone();
   const pines = canopyMaterial(false), snowyPines = canopyMaterial(true);
+  const broadCanopy=canopyMaterial(false,'broadleaf'), palmCanopy=canopyMaterial(false,'palm');
+  const windStrength={value:1};
   const naturalSolid = new MeshStandardMaterial({ roughness: .92, vertexColors: true });
   const leaves = new MeshStandardMaterial({ roughness: .88, vertexColors: true, side: DoubleSide });
   const needles = new MeshStandardMaterial({map:needleMap(),alphaTest:.32,side:DoubleSide,roughness:.91,vertexColors:true});
   const wind = { value: 0 };
   const sway: MeshStandardMaterial['onBeforeCompile'] = shader => {
     shader.uniforms.uWorldWind = wind;
+    shader.uniforms.uWindStrength = windStrength;
     shader.fragmentShader = shader.fragmentShader.replace('#include <lights_fragment_end>', `
       #include <lights_fragment_end>
       #if NUM_DIR_LIGHTS > 0
@@ -136,10 +185,41 @@ export function worldView() {
         reflectedLight.indirectDiffuse += diffuseColor.rgb*directionalLights[0].color*(.024+.14*pow(backlight,4.));
       #endif
     `);
-    shader.vertexShader = 'uniform float uWorldWind;\n' + shader.vertexShader.replace('#include <begin_vertex>',
-      '#include <begin_vertex>\n#ifdef USE_INSTANCING\nfloat phase = uWorldWind + dot(instanceMatrix[3].xz, vec2(.13,.09)); float flex = max(0.,transformed.y); transformed.xz += vec2(sin(phase)*.037 + sin(3.*phase+position.y*2.+position.x)*.015, cos(phase*1.39)*.021)*min(flex,1.6);\n#endif');
+    shader.vertexShader = 'uniform float uWorldWind,uWindStrength;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\n#ifdef USE_INSTANCING\nfloat phase = uWorldWind + dot(instanceMatrix[3].xz, vec2(.13,.09)); float flex = max(0.,transformed.y); transformed.xz += vec2(sin(phase)*.037 + sin(3.*phase+position.y*2.+position.x)*.015, cos(phase*1.39)*.021)*min(flex,2.4)*uWindStrength;\n#endif');
   };
   needles.onBeforeCompile = foliage.onBeforeCompile = leaves.onBeforeCompile = sway;
+  const snowyNeedles=needles.clone();
+  snowyNeedles.onBeforeCompile=(shader,renderer)=>{
+    sway(shader,renderer);
+    shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>', `
+      #include <color_fragment>
+      float crystals = sin(vMapUv.x*24. + 2.2*cos(vMapUv.y*24.)) * cos(vMapUv.y*21.);
+      float frost = smoothstep(.17,.48,vMapUv.x+crystals*.39);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.70,.77,.81),frost*.81);
+    `);
+  };
+  const natureMaterials = new Map<MeshStandardMaterial,Map<number,MeshStandardMaterial>>();
+  function fadingMaterial(base:MeshStandardMaterial, step:number) {
+    if(step===12) return base;
+    let levels=natureMaterials.get(base);
+    if(!levels) { levels=new Map(); natureMaterials.set(base,levels); }
+    const cached=levels.get(step);
+    if(cached) return cached;
+    const fadeValue={value:step/12};
+    const material=base.clone();
+    material.customProgramCacheKey=()=>base.customProgramCacheKey() + ':nature-fade';
+    material.onBeforeCompile=(shader,renderer)=>{
+      base.onBeforeCompile(shader, renderer);
+      shader.uniforms.uNatureFade=fadeValue;
+      shader.fragmentShader='uniform float uNatureFade;\n'+shader.fragmentShader.replace('#include <alphatest_fragment>', `
+        #include <alphatest_fragment>
+        if(uNatureFade<.999 && fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))>uNatureFade) discard;
+      `);
+    };
+    levels.set(step,material);
+    return material;
+  }
   const matrix = new Object3D(), tint = new Color();
   const groups = new Map<string, { group: Group; x: number; z: number }>();
   type Lod = 'near' | 'far' | 'horizon';
@@ -174,15 +254,27 @@ export function worldView() {
     reset();
     const world = layout.world;
     const extent = layout.boardSize === BOARD_SIZE ? BOARD_SIZE : LEGACY_BOARD_SIZE;
+
     const generated = world ? worldObjects(network, world, layout.board, extent) : { theme: 'empty' as const, objects: [] };
+    const canUseNature = world && layout.board && !['city','industrial','circuit'].includes(world.theme)
+      && (world.nature || defaultBiome(generated.theme));
+    const settings: NatureSettings | undefined = canUseNature
+      ? world.nature ?? { ...natureDefaults, mode:'single', selected:[] } : undefined;
+    const plan=settings && world && layout.board ? planBiomes(settings,world.seed,generated.theme,layout.board,extent,
+      network.base.points.map(point=>point.position),network.base.length) : undefined;
+    const themed = plan && world?.nature
+      ? plan.sites.some(site=>site.type==='coast') ? 'coast' : plan.sites.length===1 ? habitat[plan.sites[0].type].theme
+        : plan.sites.some(site=>site.type==='tundra'||site.type==='snow'||site.type==='meadow') ? 'alpine' : habitat[plan.sites[0].type].theme
+      : generated.theme;
     const manual = layout.decorations?.length ? layout.decorations.filter(clearance(network)) : [];
     const tier = worldTier(world?.quality);
-    const objects = [...generated.objects, ...manual];
-    if (world && layout.board && generated.theme !== 'empty') {
-      terrain = terrainView(network, world, generated.theme, layout.board, floor, ground[generated.theme], layout.pieces.map(piece => piece.kind), extent, populate);
+    const natureKinds = new Set<DecorKind>(['tree','pine','grass','bush','fern','flower','rock','ridge','reeds']);
+    const objects = [...(plan ? generated.objects.filter(object=>!natureKinds.has(object.kind)) : generated.objects), ...manual];
+    if (world && layout.board && themed !== 'empty') {
+      terrain = terrainView(network, world, themed, layout.board, floor, ground[themed], layout.pieces.map(piece => piece.kind), extent, populate, plan);
       root.add(terrain.surface);
     } else populate();
-    return { floorColor: ground[generated.theme], hasWorld: generated.theme !== 'empty' };
+    return { floorColor: ground[themed], hasWorld: themed !== 'empty', biomes:plan?.sites.map(site=>site.type) ?? [] };
 
     function populate(land?: { heightAt: (x: number, z: number) => number; field: ReturnType<typeof import('./terrain-field').readTerrain> }) {
     const dryObjects = new Set<DecorKind>(['tree', 'pine', 'bush', 'grass', 'flower', 'fern']);
@@ -197,12 +289,12 @@ export function worldView() {
       if (field.ocean && height < field.ocean.level + .3) return true;
       return height < .48 && field.river.some(p => Math.hypot(x-p.x,z-p.z) < p.width+1.5);
     };
-    if (world && field && world.density > 0) {
+    if (!plan && world && field && world.density > 0) {
       const vegetation = forestCanopy(generated.theme,world.seed,world.foliage * Math.min(1,world.density/55),tier,
         field.left,field.near,field.step*field.divisions,field.heightAt,(x,z) => !flooded(x,z),free);
       for (const tree of vegetation) objects.push(tree);
     }
-    if (world && field?.river.length && world.foliage > 0) {
+    if (!plan && world && field?.river.length && world.foliage > 0) {
       const rng = randomWorld(world.seed + ':reeds');
       for (let i = 3; i < field.river.length - 3; i += tier >= 3 ? 2 : 5) {
         const point = field.river[i];
@@ -214,7 +306,7 @@ export function worldView() {
         }
       }
     }
-    if (world && land && field && world.density > 0) {
+    if (!plan && world && land && field && world.density > 0) {
       const accent = randomWorld(world.seed + ':outcrops');
       const attempts = Math.ceil(world.density * [1, 2, 4, 8, 14, 22][tier]);
       const natural = ['alpine', 'snow', 'canyon', 'coast', 'conifer', 'tropical'].includes(generated.theme);
@@ -229,13 +321,32 @@ export function worldView() {
         if (free(object)) { objects.push(object); count++; }
       }
     }
-    const batches = new Map<string, { group: Group; shape: keyof typeof shapes; procedural:boolean; moving: boolean; detail: boolean; lod?: Lod; items: [number, number, number, number, number, number, number, number][] }>();
-    const treeShadowLimit = objects.length > 1500;
-    for (const object of objects) {
+    buildBatches(objects);
+    if (world && field && plan && settings && world.density>0) {
+      const plants=naturePlacement(plan,settings,field,world.seed,world.density,world.foliage,free);
+      const finishX=field.left+field.size,finishZ=field.near+field.size;
+      for(let row=Math.floor(field.near/natureChunk);row*natureChunk<finishZ;row++){
+        for(let col=Math.floor(field.left/natureChunk);col*natureChunk<finishX;col++){
+          for(const overview of [true,false]){
+            pendingBatches.push({
+              x:(col+.5)*natureChunk,z:(row+.5)*natureChunk, priority:overview?1.3:.45, lod:overview?'horizon':'far',
+              create:()=>{ buildBatches(plants(col,row,tier,overview), overview); lastSort=-1; },
+            });
+          }
+        }
+      }
+      lastSort=-1;
+    }
+
+    function buildBatches(source:Decoration[], overview?:boolean) {
+    const batches = new Map<string, { group: Group; shape: keyof typeof shapes; procedural:boolean; biome:boolean; snow:boolean; moving: boolean; detail: boolean; lod?: Lod; items: [number, number, number, number, number, number, number, number][] }>();
+    const treeShadowLimit = source.length > 1500;
+    for (const object of source) {
+      const naturalObject = 'form' in object ? object as NaturalObject : undefined;
       const procedural = !manual.includes(object);
       if (field && procedural && (object.kind === 'pond' && field.river.length || object.kind === 'falls')) continue;
       const elevation = land?.heightAt(object.x, object.z) ?? 0;
-      if (land && procedural && dryObjects.has(object.kind)) {
+      if (land && procedural && !naturalObject && dryObjects.has(object.kind)) {
         const slope = Math.hypot(land.heightAt(object.x + 3, object.z) - land.heightAt(object.x - 3, object.z),
           land.heightAt(object.x, object.z + 3) - land.heightAt(object.x, object.z - 3)) / 6;
         if (slope > .79 || flooded(object.x,object.z) || field?.lake && elevation < .64 && Math.hypot((object.x - field.lake.x) / field.lake.radiusX,
@@ -261,10 +372,10 @@ export function worldView() {
       }
       const c = Math.sin(object.angle), s = Math.cos(object.angle);
       const groundY = floor + baseHeight;
-      if (tier >= 2 && (!treeShadowLimit || Math.sin(object.x * .21 + object.z) > .67) && ['tree', 'pine', 'building', 'garage', 'factory', 'stand', 'containers', 'tower'].includes(object.kind)) {
+      if (!naturalObject && tier >= 2 && (!treeShadowLimit || Math.sin(object.x * .21 + object.z) > .67) && ['tree', 'pine', 'building', 'garage', 'factory', 'stand', 'containers', 'tower'].includes(object.kind)) {
         const batchKey = key + ':shadow';
         let batch = batches.get(batchKey);
-        if (!batch) { batch = { group: chunk.group, shape: 'shadow', procedural:false, moving: false, detail: false, items: [] }; batches.set(batchKey, batch); }
+        if (!batch) { batch = { group: chunk.group, shape: 'shadow', procedural:false, biome:false, snow:false, moving: false, detail: false, items: [] }; batches.set(batchKey, batch); }
         const broad = ['building', 'garage', 'factory', 'stand', 'containers'].includes(object.kind) ? 9 : 4;
         batch.items.push([object.x + .6, groundY + .025, object.z - .5, broad * object.scale, 1, broad * .74 * object.scale, object.angle, 0xffffff]);
       }
@@ -274,42 +385,47 @@ export function worldView() {
         light.target.position.set(object.x + c * 5, groundY, object.z + s * 5);
         root.add(light, light.target); lights.push(light);
       }
-      const tree = object.kind === 'tree' || object.kind === 'pine';
+      const tree = naturalObject ? trees.has(naturalObject.form) : object.kind === 'tree' || object.kind === 'pine';
       const variant = Math.sin(object.x * .21 + object.z) > .24;
-      const levels: (Lod | undefined)[] = tree ? (tier >= 2 ? ['near', 'far', 'horizon'] : ['far', 'horizon']) : [undefined];
+      const levels: (Lod | undefined)[] = naturalObject
+        ? overview ? ['horizon'] : tree ? (tier>=2?['near','far']:['far']) : [undefined]
+        : tree ? (tier >= 2 ? ['near', 'far', 'horizon'] : ['far', 'horizon']) : [undefined];
       for (const lod of levels) {
-      const sceneModel: Primitive[] = lod === 'horizon' ? [[
+      if(naturalObject && lod==='far' && tier>=4 && Math.sin(object.x*3.14+object.z*1.97) < (tier===5?.27:-.45)) continue;
+      const sceneModel: Primitive[] = naturalObject ? naturalModel(naturalObject,lod) : lod === 'horizon' ? [[
         'silhouette', generated.theme === 'snow' ? 0xf2f5ef : 0xe9f0d7, 0, 0, 0, 1, 1, 1,
       ]] : model(object.kind, generated.theme, variant, lod === 'far' || tier < 2);
       for (const [shape, color, x, y, z, width, height, depth] of sceneModel) {
-        const moving = ['blades', 'reeds', 'shrub', 'fern'].includes(shape) || shape.endsWith('Leaves')
+        const moving = ['blades', 'reeds', 'shrub', 'fern', 'vines'].includes(shape) || shape.endsWith('Leaves')
           || ['flower', 'flag', 'marshal', 'falls'].includes(object.kind) && shape !== 'pillar'
           || object.kind === 'stand' && shape === 'pillar';
-        const detail = ['grass', 'flower', 'tyres', 'bush', 'reeds', 'fern'].includes(object.kind);
-        const batchKey = key + ':' + shape + ':' + moving + ':' + detail + ':' + lod + ':' + procedural;
+        const detail = naturalObject ? !tree && !['rock','ridge','snag','log'].includes(naturalObject.form)
+          : ['grass','flower','tyres','bush','reeds','fern'].includes(object.kind);
+        const batchKey = key + ':' + shape + ':' + moving + ':' + detail + ':' + lod + ':' + procedural + ':' + Boolean(naturalObject) + ':' + (naturalObject?.biome==='snow');
         let batch = batches.get(batchKey);
-        if (!batch) { batch = { group: chunk.group, shape, procedural, moving, detail, lod, items: [] }; batches.set(batchKey, batch); }
+        if (!batch) { batch = { group: chunk.group, shape, procedural, biome:Boolean(naturalObject), snow:naturalObject?.biome==='snow', moving, detail, lod, items: [] }; batches.set(batchKey, batch); }
         batch.items.push([object.x + (x * s + z * c) * object.scale, groundY + y * object.scale,
-          object.z + (-x * c + z * s) * object.scale, width * object.scale, height * object.scale, depth * object.scale, object.angle, color]);
+          object.z + (-x * c + z * s) * object.scale, width * object.scale * (naturalObject?.width ?? 1), height * object.scale, depth * object.scale * (naturalObject?.width ?? 1), object.angle, color]);
       }
       }
     }
-    for (const { shape, group, items, moving, detail, lod, procedural } of batches.values()) {
+    for (const { shape, group, items, moving, detail, lod, procedural, biome, snow } of batches.values()) {
       if (!items.length) continue;
       const [x, , z] = items[0];
       const priority = shape === 'outcrop' ? 0 : lod || shape.endsWith('Wood') ? 1 : shape === 'shrub' ? 2
         : shape === 'rock' ? 3 : shape === 'blades' || shape === 'fern' || shape === 'reeds' ? 4 : detail ? 5 : 1;
       const task: Batch = { x, z, priority, lod, create: () => {
       const natural = shapes[shape].hasAttribute('color');
-      const surface = shape === 'silhouette' ? (generated.theme === 'snow' ? snowyPines : pines)
+      const surface = shape==='broadSilhouette' ? broadCanopy : shape==='palmSilhouette' ? palmCanopy : shape==='snowSilhouette' ? snowyPines
+        : shape === 'silhouette' ? (generated.theme === 'snow' ? snowyPines : pines)
         : shape === 'lettering' ? advertisement : shape === 'shadow' ? shadowMaterial
-        : ['pineLeaves','firLeaves','lowPineLeaves'].includes(shape) ? needles
+        : ['pineLeaves','firLeaves','lowPineLeaves'].includes(shape) ? (snow?snowyNeedles:needles)
         : natural ? moving ? leaves : naturalSolid : moving ? foliage : material;
       // Generate satellites only as their batch streams in. Wood and crown use identical roots.
       const kind = shape === 'blades' ? 'grass' : shape === 'shrub' ? 'bush' :
         shape === 'reeds' ? 'reeds' : shape === 'fern' ? 'fern' :
         lod && lod !== 'horizon' ? (/pine|fir/i.test(shape) ? 'pine' : 'tree') : undefined;
-      const copies = !procedural || !kind || !land || !world?.foliage ? 0 : (detail ? [0,0,1,4,6,9] : [0,0,0,1,2,4])[tier];
+      const copies = biome || !procedural || !kind || !land || !world?.foliage ? 0 : (detail ? [0,0,1,4,6,9] : [0,0,0,1,2,4])[tier];
       const filled = copies ? items.slice() : items;
       if (copies && kind && land) for (const [px,,pz,w,h,d,angle,color] of items) {
         const rng = randomWorld(px + ':' + pz);
@@ -324,9 +440,14 @@ export function worldView() {
         }
       }
       const mesh = new InstancedMesh(shapes[shape], surface, filled.length);
+      if (biome && surface instanceof MeshStandardMaterial) {
+        mesh.userData.fade=0;
+        mesh.userData.surface=surface;
+      }
       for (const [index, [x, y, z, w, h, d, angle, color]] of filled.entries()) {
         matrix.position.set(x, y, z);
-        matrix.rotation.set(0, angle, 0);
+        const lean=biome && lod && lod!=='horizon' ? .048*Math.sin(x*.73+z*.71) : 0;
+        matrix.rotation.set(lean, angle, -.7*lean);
         matrix.scale.set(w, lod ? h*(1+.115*Math.sin(x*.7-z*1.8)) : h, d);
         matrix.updateMatrix();
         mesh.setMatrixAt(index, matrix.matrix);
@@ -336,11 +457,13 @@ export function worldView() {
       mesh.userData.detail = detail;
       mesh.userData.lod = lod;
       mesh.userData.batch = task;
-      mesh.castShadow = tier >= 3 && !detail && lod !== 'horizon' && shape !== 'shadow' && shape !== 'lettering';
+      mesh.castShadow = tier >= 3 && !detail && lod !== 'horizon' && (!biome || lod!=='far') && shape !== 'shadow' && shape !== 'lettering';
       mesh.receiveShadow = shape !== 'shadow';
       group.add(mesh);
       } };
-      pendingBatches.push(task);
+      if (biome) pendingBatches.unshift(task);
+      else pendingBatches.push(task);
+    }
     }
     if (world && (world.weather === 'rain' || world.weather === 'snow')) {
       const random = randomWorld(world.seed + world.weather);
@@ -382,8 +505,8 @@ export function worldView() {
     };
     const reach = [135, 205, 295, 430, 560, 720][tier] * (.45 + (layout.world?.distance ?? 60) / 110) * (frameAverage > .033 ? .72 : 1);
     const forestReach = (tier >= 3 ? 1730 : 680) * (frameAverage > .034 ? .76 : 1);
-    const nearCutoff = tier >= 4 ? 205 : 145;
-    const midCutoff = tier >= 3 ? 425 : 275;
+    const nearCutoff = (tier === 5 ? 125 : tier === 4 ? 170 : 145) * (cameras.length > 1 || frameAverage > .027 ? .74 : 1);
+    const midCutoff = (tier >= 3 ? 425 : 275) * (frameAverage > .038 ? .76 : 1);
     const deadline = performance.now() + (frameAverage > .033 ? 1 : 2.35);
     // One priority pass per change of sector, instead of scanning the full queue per draw.
     if (lastSort < 0 || ticks-lastSort >= 26 || queuedCamera.distanceToSquared(camera)>35**2) {
@@ -392,7 +515,7 @@ export function worldView() {
       for (const batch of pendingBatches) {
         let d = distanceToView(batch.x,batch.z);
         for (const p of ahead) d=Math.min(d,1.35*((p.x-batch.x)**2+(p.z-batch.z)**2));
-        const limit = batch.lod==='near' ? (overview ? -1 : nearCutoff+100) :
+        const limit = batch.lod==='near' ? (overview ? -1 : nearCutoff+118) :
           batch.lod==='far' ? midCutoff+100 : overview ? Infinity : batch.lod==='horizon' ? forestReach : reach+135;
         batch.score = limit<0 || d>limit**2 ? Infinity : d+batch.priority*1800;
       }
@@ -402,7 +525,11 @@ export function worldView() {
       if (!Number.isFinite(pendingBatches[pendingBatches.length-1].score)) break;
       pendingBatches.pop()!.create();
     }
-    if (effects) { time += dt; wind.value = time * 1.15; }
+    if (effects) {
+      time += dt;
+      wind.value = time * 1.15;
+      windStrength.value = layout.world?.weather==='rain'?2.35:layout.world?.weather==='snow'?1.47:layout.world?.weather==='fog'?.42:.87;
+    }
 
     const night = layout.world?.time === 'night' ? 1 : layout.world?.time === 'cycle' ? Math.max(0, -.5 - Math.cos(time / 24)) * 2 : 0;
     for (const light of lights) light.intensity = effects ? 155 * night : 0;
@@ -413,6 +540,7 @@ export function worldView() {
         for (const item of [...group.children]) {
           const mesh = item as InstancedMesh;
           if (mesh.userData.lod === 'horizon' && distance < (forestReach + 280)**2) continue;
+          if (mesh.userData.fade !== undefined && mesh.userData.fade > .03 && group.visible) continue;
           mesh.userData.batch.score=Infinity;
           pendingBatches.unshift(mesh.userData.batch);
           mesh.dispose();
@@ -443,9 +571,13 @@ export function worldView() {
         }
         if (group.userData.hidden) group.visible=false;
       }
-      if (group.visible) {
-        const close = !overview && tier >= 2 && distance < nearCutoff ** 2;
-        const middle = !close && distance < midCutoff ** 2;
+      if (!group.visible) {
+        for(const mesh of group.children) if(mesh.userData.fade!==undefined) mesh.userData.fade=0;
+      } else {
+        const close = !overview && tier >= 2 && distance < (nearCutoff + (group.userData.close ? 28 : 0)) ** 2;
+        group.userData.close=close;
+        const middle = !close && distance < (midCutoff + (group.userData.middle ? 35 : 0)) ** 2;
+        group.userData.middle=middle;
         const hasLod = (lod: Lod) => group.children.some(item=>item.userData.lod===lod);
         for (const mesh of group.children) {
           const lod = mesh.userData.lod;
@@ -453,6 +585,17 @@ export function worldView() {
             : lod === 'horizon' ? (!middle && !close || middle && !hasLod('far') || close && !hasLod('near') && !hasLod('far'))
             : mesh.userData.detail ? !overview && distance < nearCutoff ** 2 : overview || distance < reach ** 2;
           if (lod === 'horizon' && middle && hasLod('far')) mesh.visible = false;
+          if (mesh.userData.fade !== undefined) {
+            const target=Number(mesh.visible);
+            const t=Math.min(1,dt*4.4);
+            mesh.userData.fade+=(target-mesh.userData.fade)*t;
+            const step=Math.round(mesh.userData.fade*12);
+            mesh.visible=step>0;
+            if(mesh.visible && mesh.userData.step!==step) {
+              mesh.userData.step=step;
+              (mesh as InstancedMesh).material=fadingMaterial(mesh.userData.surface,step);
+            }
+          }
         }
       }
     }

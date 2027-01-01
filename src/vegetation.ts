@@ -194,6 +194,54 @@ function fern() {
   return colored(geometry, 0xb9c881, .51);
 }
 
+function palm(lite:boolean) {
+  const trunk:BufferGeometry[]=[];
+  const crowns:BufferGeometry[]=[];
+  const curve = (t:number) => point(t*t*.98, t*7.5, Math.sin(t*1.7)*.58);
+  const rings=lite?5:19;
+  for(let i=0;i<rings;i++){
+    const t=i/rings;
+    trunk.push(colored(branch(curve(t),curve((i+1)/rings),.22-.076*t,.94,lite?5:8),
+      i%3 ? 0xa48a6c : 0x826c53,.73));
+  }
+  const top=curve(1);
+  const rng=randomWorld('palm-fronds');
+  for(let i=0;i<(lite?7:12);i++){
+    const a=i*2.399+rng()*.28;
+    const x=Math.cos(a), z=Math.sin(a), length=2.2+rng()*1.4;
+    const start = top.clone();
+    const hinge = top.clone().add(point(x*length*.51,.63,z*length*.51));
+    const end = top.clone().add(point(x*length,-.87+rng()*.44,z*length));
+    crowns.push(colored(branch(start,hinge,.059,.43,4),0x9cad50,.76));
+    crowns.push(colored(branch(hinge,end,.035,.13,4),0x839742,.71));
+    const leaflets=lite?4:11;
+    for(let j=0;j<leaflets;j++){
+      const t=j/leaflets;
+      const origin=t<.5 ? start.clone().lerp(hinge,t*2) : hinge.clone().lerp(end,(t-.5)*2);
+      const reach=(.22+.64*Math.sin(t*Math.PI))*(.79+rng()*.3);
+      for(const side of [-1,1]){
+        const tip=origin.clone().add(point(.33*x-side*z*reach,-.29, .33*z+side*x*reach));
+        const center=origin.clone().lerp(tip,.55);
+        const leaf=cluster(point(0,0,0),reach*.47,.09,.24,'palm leaflet:'+j,0)
+          .rotateY(-a).translate(center.x,center.y,center.z);
+        crowns.push(colored(leaf, j%2 ? 0x9baa51 : 0x757f31,.56));
+      }
+    }
+  }
+  return {wood:combine(trunk),leaves:combine(crowns)};
+}
+function branchesOnGround() {
+  return combine([-1,1].flatMap(side=>[.4,.8,1.25].map((length,i)=>colored(branch(
+    point(0,.17,0),point(side*length,.03,(i-1)*length),.14,.15,5),0x847056,.57))));
+}
+function litter() {
+  const rng=randomWorld('leaves on the forest floor');
+  return combine(Array.from({length:25},(_,i)=>{
+    const angle=rng()*2*Math.PI, radius=Math.sqrt(rng())*1.33;
+    return colored(cluster(point(Math.sin(angle)*radius,.02+rng()*.061,Math.cos(angle)*radius),
+      .11,.011,.068,'litter:'+i,0),[0xe08b39,0xad5428,0x7b5836,0xf0bb55][i%4],.76);
+  }));
+}
 export function naturalShapes() {
   const oak = hardwood(0, false), birch = hardwood(1, false), lowTree = hardwood(0, true);
   const pine = conifer(false), lowPine = conifer(true), fir = conifer(false,true);
@@ -207,7 +255,30 @@ export function naturalShapes() {
     return colored(cluster(point(.084*Math.sin(a),.01*Math.cos(3*a),.084*Math.cos(a)),.048,.024,.077,'petal',0)
       .translate(-.084*Math.sin(a),0,-.084*Math.cos(a)).rotateY(a).translate(.084*Math.sin(a),0,.084*Math.cos(a)),0xfff1d0,.75);
   }));
-  return { bloom, oakWood: oak.wood, oakLeaves: oak.leaves, birchWood: birch.wood, birchLeaves: birch.leaves,
+  const maple=hardwood(2,false), tropical=palm(false), litePalm=palm(true);
+  const log=combine([
+    colored(branch(point(0,.33,-2.3),point(0,.28,2.56),.34,.65,9),0x806249,.51),
+    ...[-1,1].map(side=>colored(branch(point(0,.39,side*.63),point(side*.65,.56,side*1.66),.15,.26,5),0x90775d,.54)),
+    colored(branch(point(0,.32,-2.34),point(0,.33,-2.26),.249,1,10),0xc7a17c,.80),
+  ]);
+  const stump=combine([
+    colored(branch(point(0,-.04,0),point(.04,.67,.02),.42,.77,10),0x937257,.60),
+    colored(branch(point(.04,.64,.02),point(.045,.686,.02),.29,1,10),0xc1a17d,.79),
+  ]);
+  const snag=combine([colored(branch(point(0,-.2,0), point(.32,4.98,.23), .31,.10,8),0x8b7964,.58),
+    ...[-1,1].map(side=>colored(branch(point(.12,2.3+side*.56,.10),point(side*.96,3.3+side*.63,.31),.125,.12,5),0x826d59,.55))]);
+  const mushrooms=combine([-.34,.22,.53].flatMap((x,i)=>{
+    const h=.14+i*.079;
+    return [colored(branch(point(x,0,0),point(x,h,0),.044,.8,7),0xe8dbba,.80),
+      colored(cluster(point(x,h,0),.117+i*.031,.061+i*.012,.12+i*.031,'cap:'+i,1),0xc87b43,.64)];
+  }));
+  const moss=colored(cluster(point(0,.11,0),1.13,.235,.83,'moss',1),0x839b44,.6);
+  const vines=combine(Array.from({length:8},(_,i)=>colored(branch(point(.17*i,1.4+Math.cos(i)*.45,0),
+    point(.14*i,.20,.22*Math.sin(i)),.028,.57,4),0x5a7631,.76)));
+  return { bloom, log, stump, snag, mushrooms, moss, vines, root:branchesOnGround(), litter:litter(),
+    drift:colored(cluster(point(0,.12,0),1.4,.27,1.27,'snowdrift',2),0xe9f4fa,.61),
+    mapleWood:maple.wood,mapleLeaves:maple.leaves,palmWood:tropical.wood,palmLeaves:tropical.leaves,
+    lowPalmWood:litePalm.wood,lowPalmLeaves:litePalm.leaves, oakWood: oak.wood, oakLeaves: oak.leaves, birchWood: birch.wood, birchLeaves: birch.leaves,
     lowWood: lowTree.wood, lowLeaves: lowTree.leaves, pineWood: pine.wood, pineLeaves: pine.leaves,
     lowPineWood: lowPine.wood, lowPineLeaves: lowPine.leaves, firWood: fir.wood, firLeaves: fir.leaves,
     shrub, rock, outcrop, fern: fern(), blades: tuft(), reeds: tuft(true) };

@@ -1,4 +1,5 @@
 /// <reference types="vite/client" />
+import { biomeSampler, habitat, type BiomePlan } from './biomes';
 import {
   BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, MeshStandardMaterial, Vector3,
 } from 'three';
@@ -90,20 +91,22 @@ function terrainMaterial(tier: number, theme: Theme, cloudOffset: { value: numbe
       float distanceFade = 1.0-smoothstep(220.0,1650.0,distance(cameraPosition,terrainPoint));
       float exposure = clamp(max(terrainLayer.x,(1.0-weights.y)*.65),0.0,1.0);
       float roadVerge = max(0.0,terrainLayer.w);
-      float baseLayer = arid > .5 || terrainLayer.w < -.13 ? 4.0 : 0.0;
-      float upperLayer = terrainLayer.z > .57 ? 5.0 : exposure > .39 ? 2.0 : roadVerge > .28 ? 3.0
+      float sandMix = max(arid, smoothstep(.015,.70,-terrainLayer.w));
+      float baseLayer = arid > .5 ? 4.0 : 0.0;
+      float upperLayer = exposure > .39 ? 2.0 : roadVerge > .28 ? 3.0
         : terrainLayer.y < .33 && arid < .5 ? 1.0 : terrainLayer.y > .65 && arid < .5 ? 6.0 : 7.0;
       vec3 worldPos = terrainPoint*.218;
       vec2 warp = vec2(sin(terrainPoint.z*.111+sin(terrainPoint.x*.071)),sin(terrainPoint.x*.107+sin(terrainPoint.z*.054)));
       worldPos.xz += warp*.29;
       vec4 lower = layeredMap(albedoAtlas,baseLayer,worldPos,weights);
       vec4 upper = layeredMap(albedoAtlas,upperLayer,worldPos*1.17+3.16,weights);
+      if (sandMix>.01 && arid<.5) lower=mix(lower,layeredMap(albedoAtlas,4.,worldPos,weights),sandMix);
       vec4 fineA = layeredMap(normalAtlas,baseLayer,worldPos,weights);
       vec4 fineB = layeredMap(normalAtlas,upperLayer,worldPos*1.17+3.16,weights);
       vec4 mapA = vec4(fineA.ba,lower.a,1.);
       vec4 mapB = vec4(fineB.ba,upper.a,1.);
       float moistureBand = max((1.0-smoothstep(.07,.35,terrainLayer.y)), smoothstep(.70,.96,terrainLayer.y))*.42;
-      float source = max(max(exposure*.99, roadVerge*.76), max(terrainLayer.z, moistureBand));
+      float source = max(max(exposure*.99, roadVerge*.76), moistureBand);
       float splat = smoothstep(.16,.84,source + (mapB.b-mapA.b)*.26);
       vec4 pbr = mix(mapA,mapB,splat);
       vec3 textureColor = mix(lower.rgb, upper.rgb, splat);
@@ -112,6 +115,10 @@ function terrainMaterial(tier: number, theme: Theme, cloudOffset: { value: numbe
       float closeDetail = 1.-smoothstep(65.,380.,length(vViewPosition));
       textureColor *= mix(vec3(1.),clamp(outcrop*5.6+.19,vec3(.53),vec3(1.55)),(.09+exposure*.32)*closeDetail);
       textureColor *= 1.0-wetness*.24;
+      if (terrainLayer.z>.015) {
+        float frost=smoothstep(.02,.87,terrainLayer.z);
+        textureColor=mix(textureColor,layeredMap(albedoAtlas,5.,worldPos*1.29,weights).rgb,frost);
+      }
       vec3 tinted = mix(diffuseColor.rgb, textureColor * (.76 + diffuseColor.rgb*.96), .19 + distanceFade*.52 + closeDetail*.19);
       vec2 c = terrainPoint.xz*.0023 + vec2(cloudOffset*.0028,cloudOffset*.0013);
       float cloudShade = smoothstep(.10,.59,sin(c.x+sin(c.y*1.3))*sin(c.y-.7*sin(c.x*.91)));
@@ -156,7 +163,7 @@ function terrainMaterial(tier: number, theme: Theme, cloudOffset: { value: numbe
 }
 
 function buildView(data: TerrainData, network: Network, world: WorldSettings, theme: Theme, board: [number, number],
-  floor: number, groundColor: number, group: Group, kinds: readonly Kind[]) {
+  floor: number, groundColor: number, group: Group, kinds: readonly Kind[], plan?: BiomePlan) {
   const field = readTerrain(data);
   const tier = worldTier(world.quality);
   const detailTier = level(world, 'groundDetail');
@@ -184,14 +191,41 @@ function buildView(data: TerrainData, network: Network, world: WorldSettings, th
     if (x >= 0 && x < tiles && z >= 0 && z < tiles) trail.add(z * tiles + x);
   }
 
+  const biomeAt = plan && biomeSampler(plan);
+  const biomeColors = plan?.sites.map(site=>new Color(habitat[site.type].color));
+  const mixedColor = new Color();
   function paint(x: number, z: number, y: number, slope: number, concavity: number, geology: number[], verge = 0) {
     const patch = clamp(.5 + noise.fractal(x / 84, z / 84) * 1.24);
-    const moisture = clamp((world.weather === 'rain' ? .80 : .55) + .28 * (1-fade(y/4)) + noise.simplex(x / 128 + 13, z / 106) * .46 - y * .005);
-    const stone = clamp((slope - (dry.has(theme) ? .18 : .28)) * 1.85);
+    let moisture = clamp((world.weather === 'rain' ? .80 : .55) + .28 * (1-fade(y/4)) + noise.simplex(x / 128 + 13, z / 106) * .46 - y * .005);
+    let stone = clamp((slope - (dry.has(theme) ? .18 : .28)) * 1.85);
     const settled = theme === 'snow' ? (1 - fade((slope - .34)/.42)) * (.56 + .34 * moisture) : 0;
-    const snowCover = Math.max(settled, clamp((y - data.snowline) / 34 + patch * .37 - slope * .35));
-    const beach = theme === 'coast' && y < 5
+    let snowCover = Math.max(settled, clamp((y - data.snowline) / 34 + patch * .37 - slope * .35));
+    let beach = theme === 'coast' && y < 5
       ? 1 - fade(Math.abs(native.shore(z-board[1])+board[0]-x)/56) : 0;
+    if (biomeAt && biomeColors && plan) {
+      const weights=biomeAt(x,z);
+      let wet=0,scree=0,frost=0,sand=0;
+      mixedColor.setRGB(0,0,0);
+      for(let i=0;i<weights.length;i++){
+        const kind = plan.sites[i].type, weight=weights[i], climate=habitat[kind];
+        const tint=biomeColors[i];
+        mixedColor.r+=tint.r*weight;
+        mixedColor.g+=tint.g*weight;
+        mixedColor.b+=tint.b*weight;
+        wet+=climate.damp*weight;
+        scree+=climate.stone*weight;
+        frost+=climate.snow*weight;
+        sand+=(kind==='canyon' ? 1 : 0)*weight;
+      }
+      moisture=clamp(moisture*.48+wet*.52);
+      stone=clamp(stone*.79+scree*fade((slope+.13)*1.4)*.53);
+      snowCover=clamp(Math.max(snowCover*fade((y-48)/120),frost)*(1-.52*fade(slope))* (.67+.31*patch));
+      beach=Math.max(beach,sand*fade((.56-slope)/.42)*(1-verge));
+      geology.push(stone,moisture,snowCover,verge-beach);
+      return color.copy(mixedColor).lerp(moss,patch*.30*(1-sand)).lerp(sediments,(1-moisture)*.24*(1-sand))
+        .lerp(rock,stone*.59*(1-.68*sand)).lerp(snow,snowCover*.91)
+        .multiplyScalar(clamp(.88+patch*.17+concavity*.022));
+    }
     geology.push(stone, moisture, snowCover, beach > .10 ? -beach : verge);
     return color.copy(forest).lerp(moss, patch * .62).lerp(sediments, (1 - moisture) * .5)
       .lerp(rock, stone).lerp(snow, snowCover * (theme === 'snow' ? .92 : .80))
@@ -414,9 +448,9 @@ function buildView(data: TerrainData, network: Network, world: WorldSettings, th
 }
 
 export function terrainView(network: Network, world: WorldSettings, theme: Theme, board: [number, number],
-  floor: number, groundColor: number, kinds: readonly Kind[], extent: number, loaded: (terrain: ReturnType<typeof buildView>) => void) {
+  floor: number, groundColor: number, kinds: readonly Kind[], extent: number, loaded: (terrain: ReturnType<typeof buildView>) => void, plan?: BiomePlan) {
   const surface = new Group();
-  const cacheKey = JSON.stringify([world.seed, theme, world.terrain, board, floor, kinds, extent]);
+  const cacheKey = JSON.stringify([world.seed, theme, world.terrain, board, floor, kinds, extent, plan]);
   let worker: Worker | undefined;
   let cancelled = false;
   let land: ReturnType<typeof buildView> | undefined;
@@ -424,13 +458,14 @@ export function terrainView(network: Network, world: WorldSettings, theme: Theme
     worker?.terminate(); worker = undefined;
     if (cancelled || land) return;
     terrainCache.set(network, { key: cacheKey, data });
-    land = buildView(data, network, world, theme, board, floor, groundColor, surface, kinds);
+    land = buildView(data, network, world, theme, board, floor, groundColor, surface, kinds, plan);
     loaded(land);
   };
   const cached = terrainCache.get(network);
   if (cached?.key === cacheKey) queueMicrotask(() => finish(cached.data));
   else {
     const input = terrainInput(network, world, theme, board, floor, kinds, extent);
+    input.biomes = plan;
     const recover = () => {
       if (!cancelled) finish(buildTerrain(input));
     };

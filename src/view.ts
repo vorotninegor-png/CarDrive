@@ -1,3 +1,4 @@
+import { biomes } from './biomes';
 
 import {
   ACESFilmicToneMapping, MeshDepthMaterial, RGBADepthPacking, Box3, Quaternion, DoubleSide, Float32BufferAttribute, BoxGeometry, BufferGeometry, Color, CylinderGeometry, DirectionalLight,
@@ -228,6 +229,7 @@ export function view(host: HTMLElement) {
   let autoScale = 1;
   let frameAverage = 1 / 60, qualityFrames = 0;
   let overview = true;
+  let landscapeEnabled = false;
   const pivot = new Object3D();
   const basis = new Matrix4();
   const location = new Vector3();
@@ -255,7 +257,8 @@ export function view(host: HTMLElement) {
     const segments = Math.ceil((chunk.to - chunk.from) / stride);
     const tieStride = detailed ? 5 : 1;
     const ties = new InstancedMesh(deck, sleepers, detailed ? Math.ceil(segments / tieStride) * network.count : 0);
-    const naturalRoad = layout.world && !['empty','industrial','city','circuit'].includes(layout.world.theme) && layout.world.terrain > 0;
+    const naturalRoad = layout.world && !['industrial','city','circuit'].includes(layout.world.theme)
+      && (layout.world.theme!=='empty' || layout.world.nature) && layout.world.terrain > 0;
     const shoulders = { positions: [] as number[], indices: [] as number[] };
     const surfaces = { positions: [] as number[], colors: [] as number[], indices: [] as number[] };
     const guides = { positions: [] as number[], indices: [] as number[] };
@@ -548,6 +551,13 @@ export function view(host: HTMLElement) {
     supports = trackSupports(network, kinds, floor, Boolean(layout.board));
     const environment = world.replace(network, layout, floor);
     surface.material.color.setHex(environment.floorColor);
+    landscapeEnabled = environment.hasWorld;
+    renderer.domElement.dataset.biomes = environment.biomes.join(',');
+    const list=document.getElementById('nature-result');
+    if(list) {
+      const names=environment.biomes.map(id=>biomes[id]);
+      list.textContent=names.length?'На трассе · '+names.join(', '):'';
+    }
     grid.visible = !environment.hasWorld;
     mist.density = layout.world?.weather === 'fog' ? .016 : .003;
     surface.visible = !!layout.board;
@@ -650,13 +660,13 @@ export function view(host: HTMLElement) {
     const positions = activeCameras.map(view => view.position);
     const landscapeStatus = world.ready ? 'ready' : 'loading';
     if (renderer.domElement.dataset.landscape !== landscapeStatus) renderer.domElement.dataset.landscape = landscapeStatus;
-    const ahead = mode === 'free' && !split ? [] : activeCameras.map(view =>
+    const ahead = mode === 'free' && !split ? [orbit.target] : activeCameras.map(view =>
       view.getWorldDirection(new Vector3()).multiplyScalar(118).add(view.position));
     const panoramic = mode === 'free' && !split && lastOrbitDistance > 430;
     const time = world.frame(camera.position, dt, layout, panoramic, worldEffects, positions, frameAverage, ahead);
     const settings = layout.world;
     const tier = worldTier(settings?.quality);
-    const landscape = Boolean(settings && settings.theme !== 'empty');
+    const landscape = landscapeEnabled;
     const cycle = settings?.time === 'cycle';
     const sunset = settings?.time === 'sunset';
     const sunlight = cycle ? .06 + .94 * Math.max(0, .22 + .78 * Math.cos(time / 24))

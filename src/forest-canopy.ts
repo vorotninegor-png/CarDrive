@@ -12,7 +12,7 @@ export function canopyGeometry() {
   return mesh;
 }
 
-export function canopyMaterial(winter: boolean) {
+export function canopyMaterial(winter: boolean, silhouette: 'pine'|'broadleaf'|'palm'='pine') {
   const sheet = document.createElement('canvas');
   sheet.width = 96;
   sheet.height = 144;
@@ -23,7 +23,25 @@ export function canopyMaterial(winter: boolean) {
   trunk.addColorStop(1,'#65563f');
   canvas.fillStyle = trunk;
   canvas.fillRect(44,59,6,84);
-  for (let layer = 11; layer >= 0; layer--) {
+  if(silhouette==='broadleaf') {
+    for(let i=0;i<185;i++){
+      const angle=random()*Math.PI*2, r=Math.sqrt(random());
+      const shade=52+Math.floor(random()*46);
+      canvas.fillStyle='rgb('+shade+','+(shade+25)+','+(shade-13)+')';
+      canvas.beginPath();
+      canvas.ellipse(48+Math.sin(angle)*r*39,59+Math.cos(angle)*r*49,4+random()*8,3+random()*6, angle,0,Math.PI*2);
+      canvas.fill();
+    }
+  } else if(silhouette==='palm') {
+    for(let i=0;i<12;i++){
+      const angle=i*2.4, reach=18+random()*26;
+      canvas.strokeStyle=i%2?'#788342':'#4d6232';
+      canvas.lineWidth=3+random()*3;
+      canvas.beginPath(); canvas.moveTo(48,52);
+      canvas.quadraticCurveTo(48+Math.cos(angle)*reach*.56,29,48+Math.cos(angle)*reach,65+Math.sin(angle)*15);
+      canvas.stroke();
+    }
+  } else for (let layer = 11; layer >= 0; layer--) {
     const t = layer / 11;
     const y = 11 + t*101;
     const width = 8+t*37;

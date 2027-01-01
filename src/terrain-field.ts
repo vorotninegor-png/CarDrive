@@ -1,3 +1,4 @@
+import { biomeSampler, habitat, type BiomePlan } from './biomes';
 import type { Network } from './network';
 import { LEGACY_BOARD_SIZE } from './board';
 import { randomWorld, type Theme, type WorldSettings } from './world-layout';
@@ -10,7 +11,7 @@ const baselineDivisions = 288;
 type WaterPoint = { x: number; z: number; width: number; level?: number };
 export type Lake = { x: number; z: number; radiusX: number; radiusZ: number; level: number; ice?: boolean };
 export type Ocean = { coast: { x: number; z: number }[]; level: number };
-export type TerrainInput = { samples: Float32Array; seed: string; terrain: number; theme: Theme; board: [number, number]; floor: number; size: number };
+export type TerrainInput = { samples: Float32Array; seed: string; terrain: number; theme: Theme; board: [number, number]; floor: number; size: number; biomes?: BiomePlan };
 export type TerrainData = { height: Float32Array; roadDistance: Float32Array; river: WaterPoint[]; stream?: WaterPoint[]; lake?: Lake; dryRiver?: WaterPoint[]; ocean?: Ocean; frost?: boolean; left: number; near: number; snowline: number; size: number; divisions: number };
 export const grounded = new Set<Kind>(['start','short','straight','long','turn','bank','hairpin','flat45','flat90','flat135','flat180',
   'bank45','bank90','bank135','bank180','climb','descent','steepClimb','steepDescent','riseTurn','fallTurn','levelLink','boost','shuffle','wave','chicane']);
@@ -40,7 +41,7 @@ function sample(data: Float32Array, col: number, row: number, divisions: number)
     : data[a + stride + 1] * (u + v - 1) + data[a + 1] * (1 - v) + data[a + stride] * (1 - u);
 }
 
-export function buildTerrain({ samples, seed, terrain, theme, board, floor, size }: TerrainInput): TerrainData {
+export function buildTerrain({ samples, seed, terrain, theme, board, floor, size, biomes }: TerrainInput): TerrainData {
   const divisions = Math.round(baselineDivisions * size / LEGACY_BOARD_SIZE);
   const stride = divisions + 1, step = size / divisions;
   const left = board[0] - size / 2, near = board[1] - size / 2;
@@ -77,8 +78,19 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor, size
   const height = new Float32Array(distances.length);
   const landscape = planWorld({ theme, terrain, seed, quality: 'high', density: 0, foliage: 0, time: 'day', weather: 'clear' }, size);
   if (!amplitude) return { height, roadDistance: distances, river: [], left, near, size, divisions, snowline: Infinity };
+  const weights = biomes && biomes.sites.length > 1 ? biomeSampler(biomes) : undefined;
   for (let j = 0; j <= divisions; j++) for (let i = 0; i <= divisions; i++) {
-    height[j * stride + i] = natural(left + i * step, near + j * step);
+    const x=left+i*step, z=near+j*step;
+    const h=natural(x,z);
+    let value=h;
+    if (biomes && weights && h>4) {
+      const mix=weights(x,z);
+      let relief=0;
+      for(let k=0;k<mix.length;k++) relief+=mix[k]*habitat[biomes.sites[k].type].relief;
+      const inland = theme==='coast' ? fade((board[0]+landscape.shore(z-board[1])-x-45)/370) : 1;
+      value=h*(1+(relief-1)*inland);
+    }
+    height[j*stride+i]=value;
   }
   erodeTerrain(height, stride, step, high ? 8 : 5);
   for (let i = 0; i < height.length; i++) {
@@ -148,7 +160,8 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor, size
     if (lakeCenter && theme !== 'canyon') {
       const maxRadius = probe(distances, lakeCenter.x, lakeCenter.z) - 16;
       const radius = Math.min(theme === 'snow' ? 162 : theme === 'coast' ? 100 : 88, maxRadius * .70);
-      if (radius > 14) lake = { x: lakeCenter.x, z: lakeCenter.z, radiusX: radius, radiusZ: radius * 1.33, level: .60, ice: theme === 'snow' };
+      if (radius > 14) lake = { x: lakeCenter.x, z: lakeCenter.z, radiusX: radius, radiusZ: radius * 1.33, level: .60, ice: theme === 'snow' || Boolean(biomes && weights && weights(lakeCenter.x,lakeCenter.z)
+        .some((w,i)=>w>.79 && biomes.sites[i].type==='snow')) };
     }
     for (const [i, point] of river.entries()) {
       // The visible bed is a descending watercourse, with a level reach through the lake.
@@ -179,7 +192,7 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor, size
       }
     }
   }
-  if (river.length > 32 && ['alpine', 'tropical', 'snow', 'coast'].includes(theme)) {
+  if (river.length > 32 && ['alpine', 'tropical', 'snow', 'coast', 'conifer', 'forest'].includes(theme)) {
     const candidates = river.filter((_, i) => i > 8 && i < river.length - 8 && i % 10 === 0)
       .flatMap(p => [-1, 1].map(side => ({ p, side, height: probe(height, p.x + side * 79, p.z + 26) })))
       .filter(({ p, side, height }) => height > 12 && (!lake || Math.hypot(p.x - lake.x, p.z - lake.z) > lake.radiusZ * 1.5)

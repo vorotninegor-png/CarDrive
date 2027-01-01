@@ -1,3 +1,4 @@
+import { parseNature, type NatureSettings } from './biomes';
 import { LEGACY_BOARD_SIZE } from './board';
 import type { Network } from './network';
 
@@ -31,6 +32,7 @@ export interface WorldSettings {
   effects?: Partial<Record<WorldEffect, boolean>>;
   distance?: number;
   textureDetail?: number;
+  nature?: NatureSettings;
 }
 export function worldEffect(world: WorldSettings | undefined, effect: WorldEffect) {
   const tier = worldTier(world?.quality);
@@ -236,6 +238,7 @@ export function parseWorld(value: unknown): WorldSettings | undefined {
     foliage: slider(p.foliage, defaults.foliage), terrain: slider(p.terrain, defaults.terrain),
     time: p.time === 'night' || p.time === 'sunset' || p.time === 'cycle' ? p.time : 'day',
     weather: p.weather === 'rain' || p.weather === 'snow' || p.weather === 'fog' ? p.weather : 'clear',
+    nature: parseNature(p.nature),
     quality: p.quality && Object.hasOwn(worldPresets, p.quality) ? p.quality : defaults.quality,
     distance: typeof p.distance === 'number' ? slider(p.distance, 60) : undefined,
     levels: p.levels && typeof p.levels === 'object' ? Object.fromEntries(

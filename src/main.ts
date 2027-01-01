@@ -1,3 +1,4 @@
+import { biomes, biomeIds, natureDefaults, natureSliders } from './biomes';
 
 import { worldAudio } from './world-audio';
 import { clearance as decorClearance, decorNames, defaults, parseWorld, graphicsLevels, type GraphicsLevel, randomWorld, themes, worldEffects, worldPresets, type WorldEffect, type Decoration } from './world-layout';
@@ -758,6 +759,41 @@ function start() {
   let savedWorld = defaults;
   try { savedWorld = parseWorld(JSON.parse(setting('world') ?? 'null')) ?? defaults; } catch {}
   for (const [key, element] of Object.entries(worldValues)) element.value = String(savedWorld[key as keyof typeof savedWorld]);
+  const modeField = find<HTMLSelectElement>('nature-mode');
+  const natureCount = input('nature-count');
+  modeField.value = savedWorld.nature?.mode ?? '';
+  natureCount.value = String(savedWorld.nature?.count ?? natureDefaults.count);
+  const natureRanges = Object.entries(natureSliders).map(([key,title]) => {
+    const name=key as keyof typeof natureSliders;
+    const label=document.createElement('label'), slider=document.createElement('input'), amount=document.createElement('output');
+    slider.type='range'; slider.min='0'; slider.max='100'; slider.id='nature-'+key;
+    slider.value=String(savedWorld.nature?.[name] ?? natureDefaults[name]);
+    function display() { amount.value=slider.value+'%'; }
+    slider.oninput=display;
+    display();
+    label.append(title+' ',amount,slider);
+    find('nature-sliders').append(label);
+    return {name,slider};
+  });
+  const biomeChecks=biomeIds.map(id=>{
+    const label=document.createElement('label'), check=document.createElement('input');
+    check.type='checkbox'; check.value=id; check.checked=Boolean(savedWorld.nature?.selected.includes(id));
+    label.append(check,' '+biomes[id]);
+    find('nature-list').append(label);
+    return {id,check};
+  });
+  button('nature-all').onclick=()=>biomeChecks.forEach(({check})=>{check.checked=true;});
+  button('nature-none').onclick=()=>biomeChecks.forEach(({check})=>{check.checked=false;});
+  function showNatureControls() {
+    const unavailable=['city','industrial','circuit'].includes(worldSelect.value);
+    modeField.disabled=unavailable;
+    find<HTMLFieldSetElement>('nature-options').disabled=!modeField.value || unavailable;
+    find<HTMLFieldSetElement>('nature-selection').disabled=modeField.value==='random';
+    natureCount.disabled=modeField.value==='single';
+  }
+  modeField.onchange=showNatureControls;
+  worldSelect.addEventListener('change',showNatureControls);
+  showNatureControls();
   const distance = input('world-distance'), textureDetail = input('world-texture-detail');
   if (savedWorld.distance !== undefined) distance.value = String(savedWorld.distance);
   if (savedWorld.textureDetail !== undefined) textureDetail.value = String(savedWorld.textureDetail);
@@ -785,7 +821,12 @@ function start() {
   });
   function worldSettings(fallback: string) {
     const { density, foliage, terrain, theme, seed, time, weather, quality } = worldValues;
-    const values = parseWorld({ theme: theme.value, seed: seed.value.trim(), density: density.valueAsNumber, foliage: foliage.valueAsNumber,
+    const nature = modeField.value && !['city','industrial','circuit'].includes(theme.value) ? {
+      mode:modeField.value, count:natureCount.valueAsNumber,
+      selected:biomeChecks.filter(item=>item.check.checked).map(item=>item.id),
+      ...Object.fromEntries(natureRanges.map(({name,slider})=>[name,slider.valueAsNumber])),
+    } : undefined;
+    const values = parseWorld({ nature, theme: theme.value, seed: seed.value.trim(), density: density.valueAsNumber, foliage: foliage.valueAsNumber,
       terrain: terrain.valueAsNumber, time: time.value, weather: weather.value, quality: quality.value,
       distance: customDistance ? distance.valueAsNumber : undefined,
       textureDetail: customTextureDetail ? textureDetail.valueAsNumber : undefined,
@@ -919,6 +960,7 @@ function start() {
     } finally {
       generation = undefined;
       for (const field of fields) field.disabled = false;
+      showNatureControls();
       form.removeAttribute('aria-busy');
       spinner.hidden = true;
       cancelGeneration.hidden = true;
