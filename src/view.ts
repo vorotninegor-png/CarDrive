@@ -536,6 +536,9 @@ export function view(host: HTMLElement) {
     }
     const kinds = layout.pieces.map(piece => piece.kind);
     const floor = layout.board ? tableSurface(network, kinds) : -.67;
+    const groundScale = (layout.boardSize ?? BOARD_SIZE) / BOARD_SIZE;
+    grid.scale.set(groundScale, 1, groundScale);
+    surface.scale.set(groundScale, 1, groundScale);
     grid.position.set(layout.board?.[0] ?? 0, floor + .035, layout.board?.[1] ?? 0);
     surface.position.set(grid.position.x, floor - .75, grid.position.z);
     supports = trackSupports(network, kinds, floor, Boolean(layout.board));

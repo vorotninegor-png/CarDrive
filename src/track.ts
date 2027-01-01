@@ -36,7 +36,7 @@ export interface Piece {
   jumpAngles?: JumpAngles;
   radius?: number;
 }
-export interface Layout { name: string; pieces: Piece[]; lanes?: number; board?: [number, number]; world?: WorldSettings; decorations?: Decoration[] }
+export interface Layout { name: string; pieces: Piece[]; lanes?: number; board?: [number, number]; boardSize?: number; world?: WorldSettings; decorations?: Decoration[] }
 export const palette = (Object.keys(kinds) as Kind[]).slice(0, 20);
 export const generatorPalette: Kind[] = [...palette.filter(kind => kind !== 'turn' && kind !== 'bank' && kind !== 'vertical' && kind !== 'doubleLoop'),
   'swapJump', 'wovenLoop', 'taperLoop', 'mergeTaper', 'mergeTaperTurn', 'doubleLoopExit', ...Object.keys(turnModules) as Kind[], 'verticalHairpin', ...Object.keys(elevationModules) as Kind[]];

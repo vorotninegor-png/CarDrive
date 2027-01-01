@@ -1,3 +1,5 @@
+import { sectionFootprint } from './route-footprint';
+import { parseRouteOptions, type RouteOptions, type RouteStyle } from './route-options';
 import { placeInLandscape } from './landscape-route';
 import { planWorld, type WorldPlan } from './world-plan';
 import { isElevationModule } from './track-shapes';
@@ -5,7 +7,7 @@ import { randomWorld, type WorldSettings } from './world-layout';
 import { catalogRoute, routeTurns } from './catalog-route';
 import { diagonalRoute } from './diagonal-route';
 import { firstUnsafeBoost, safeBoost } from './boost-safety';
-import { BOARD_SIZE, centerBoard, fitsBoard } from './board';
+import { BOARD_SIZE, boardBounds, centerBoard, fitsBoard } from './board';
 import { isDriveable } from './dynamics';
 import { compileLayout, type Network } from './network';
 import { CORNER_CUT, SOCKET_UNIT, splitStockTurn, stockPiece, straightUnits, turnKinds } from './stock';
@@ -326,11 +328,12 @@ function connect(points: Point[], bridge: number, entry: Piece[], turn: () => Ki
   return slots;
 }
 
-function fill(slots: Slot[], count: number, parts: Kind[], level: number, random: () => number) {
+function fill(slots: Slot[], count: number, parts: Kind[], level: number, random: () => number, allowance = 0) {
   const segments = slots.filter((slot): slot is { size: number } => 'size' in slot);
   let remaining = count - (slots.length - segments.length);
   if (remaining < 0) return null;
 
+  const budget = remaining + allowance;
   const sizes = [...new Set(parts.map(kind => straightUnits[kind]!))];
   const max = Math.max(0, ...segments.map(slot => slot.size));
   const options: number[][] = [[0]];
@@ -344,29 +347,32 @@ function fill(slots: Slot[], count: number, parts: Kind[], level: number, random
     options.push(Array.from(set.keys()).filter(n => set[n]));
   }
   const suffix: Uint8Array[] = Array(segments.length + 1);
-  suffix[segments.length] = new Uint8Array(remaining + 1);
+  suffix[segments.length] = new Uint8Array(budget + 1);
   suffix[segments.length][0] = 1;
   for (let i = segments.length - 1; i >= 0; i--) {
-    const row = new Uint8Array(remaining + 1);
+    const row = new Uint8Array(budget + 1);
     for (const n of options[segments[i].size]) {
-      for (let rest = 0; rest + n <= remaining; rest++) if (suffix[i + 1][rest]) row[n + rest] = 1;
+      for (let rest = 0; rest + n <= budget; rest++) if (suffix[i + 1][rest]) row[n + rest] = 1;
     }
     suffix[i] = row;
   }
-  if (!suffix[0][remaining]) return null;
+  while (remaining <= budget && !suffix[0][remaining]) remaining++;
+  if (remaining > budget) return null;
 
   const unitPool = sizes.map(size => ({ size, kinds: parts.filter(k => straightUnits[k] === size) }));
   const result: Piece[] = [];
   const use = new Map<Kind, number>();
   let segment = 0;
+  let totalSize = segments.reduce((sum, item) => sum + item.size, 0);
   for (const slot of slots) {
     if ('piece' in slot) { result.push(slot.piece); continue; }
     let size = slot.size;
     const valid = options[size].filter(n => suffix[segment + 1][remaining - n]);
-    const totalSize = segments.slice(segment).reduce((sum, item) => sum + item.size, 0);
+
     const share = totalSize ? remaining * size / totalSize : 0;
     let needed = valid.reduce((a, b) => Math.abs(a - share) <= Math.abs(b - share) ? a : b);
     remaining -= needed;
+    totalSize -= size;
     segment++;
     while (needed) {
       const available = unitPool.filter(item => marks[size - item.size]?.[needed - 1]);
@@ -470,12 +476,13 @@ export function infieldShare(network: Network) {
 }
 
 function* planExact(count: number, level: number, lanes: number, magnet: number, seed: number,
-  selection: readonly Kind[], legacyShuffle: boolean, attempts: number, world?: WorldSettings, profile: TrackProfile = 'auto', landscape?: WorldPlan): Generator<number, Generated> {
+  selection: readonly Kind[], legacyShuffle: boolean, attempts: number, world?: WorldSettings, profile: TrackProfile = 'auto', landscape?: WorldPlan, route?: RouteOptions): Generator<number, Generated> {
   const required = new Set(selection);
   if (required.has('shuffle') && lanes === 1) throw new Error('Для детали «Перемешивание» нужны две дорожки или больше.');
   if (required.size > count) throw new Error('Увеличьте число элементов, чтобы поместились все выбранные детали.');
   const potential = (legacyShuffle ? palette : generatorPalette).filter(kind => straightUnits[kind] && kind !== 'start' && kind !== 'shuffle'
-    && ((grades[kind] ?? 1) <= level || required.has(kind)));
+    && ((grades[kind] ?? 1) <= level || required.has(kind))
+    && (route?.stunts !== 0 || required.has(kind) || !stuntParts.includes(kind)));
   // Reject unsafe modules individually, then check the same physics over the assembled lanes.
   const safe = potential.filter(kind => {
     const piece = stockPiece(kind);
@@ -506,7 +513,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     if (validPlacements >= (required.size > 18 ? 1 : count > 1600 ? 2 : 4)) return bestRoute.route;
   }
   const worldRandom = world && randomWorld(world.seed + ':relief-route');
-  const highland = world && world.terrain >= 24 && (['alpine', 'snow', 'canyon', 'forest', 'conifer', 'tropical', 'coast', 'plains'].includes(world.theme)
+  const highland = route?.elevation !== 0 && world && world.terrain >= 24 && (['alpine', 'snow', 'canyon', 'forest', 'conifer', 'tropical', 'coast', 'plains'].includes(world.theme)
     || world.theme === 'random' && worldRandom!() < .60);
   const expandedSide = routeSide(count, legacyShuffle);
   const expandedAttempts = expandedSide > COMPACT_SIDE && attempts === 30 ? 3 : 0;
@@ -687,8 +694,169 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
   throw new RouteExhausted('Не удалось собрать ' + count + ' деталей с заданными условиями на площадке. ' + (reason || 'Попробуйте увеличить число деталей или снять часть отметок.'));
 }
 
+function chamferSections(plan: Slot[], lanes: number, level: number, random: () => number) {
+  const turn = level >= 8 ? 'bank45' : 'flat45';
+  for (const straight of ['long', 'straight'] as const) {
+    const connector = (direction: number) => [stockPiece(turn, direction), stockPiece(straight), stockPiece(turn, direction)];
+    const advance = compile(connector(1), false, lanes).points.at(-1)!.position.z;
+    const trim = Math.round(advance / SOCKET_UNIT) - CORNER_CUT;
+    const available: { index: number; heading: number; direction: number }[] = [];
+    let heading = 0;
+    for (const [index, slot] of plan.entries()) {
+      if (!('piece' in slot)) continue;
+      const { kind, angle } = slot.piece;
+      if (kind !== 'turn' && kind !== 'bank' && kind !== 'hairpin') continue;
+      const before = plan[index - 1], after = plan[index + 1];
+      if (kind !== 'hairpin' && before && 'size' in before && before.size >= trim
+        && after && 'size' in after && after.size >= trim) {
+        available.push({ index, heading, direction: Math.sign(angle) });
+      }
+      heading = (heading + angle + 360) % 360;
+    }
+    const links = available.flatMap(a => available.filter(b => b.index >= a.index + 3
+      && b.direction === a.direction && b.heading === (a.heading + 180) % 360).map(b => [a, b]));
+    if (!links.length) continue;
+    const selected = links[Math.floor(random() * links.length)];
+    const replacement = new Map(selected.map(corner => [corner.index, connector(corner.direction)]));
+    // Socket advances on reciprocal headings cancel exactly. Each corner is local to its own sector.
+    return plan.flatMap((slot, index): Slot[] => {
+      const bends = replacement.get(index);
+      if (bends) return bends.map(piece => ({ piece }));
+      if ('size' in slot && (replacement.has(index - 1) || replacement.has(index + 1))) return [{ size: slot.size - trim }];
+      return [slot];
+    });
+  }
+}
+
+export const stuntParts: readonly Kind[] = ['jump', 'vertical', 'spiral', 'loop', 'asyncLoop', 'barrel',
+  'doubleLoop', 'taperLoop', 'mergeTaper', 'mergeTaperTurn', 'doubleLoopExit', 'verticalHairpin', 'wovenLoop', 'swapJump'];
+
+function fillSections(plan: Slot[], options: RouteOptions, count: number, level: number,
+  safe: ReadonlySet<Kind>, random: () => number) {
+  const styles: RouteStyle[] = options.styles.length ? options.styles : ['mixed'];
+  const terrain = options.elevation / 100;
+  const tricks = options.stunts / 100;
+  const batches = new Map<number, Slot[]>();
+  const sections = plan.map((slot, i) => ({ slot, i })).flatMap(({ slot, i }) =>
+    'size' in slot && slot.size >= 30 ? [{ size: slot.size, i }] : []);
+  const ranked = sections.sort((a, b) => b.size - a.size);
+  const insert = (pieces: Piece[], advance: number, middle: boolean) => {
+    const eligible = ranked.filter(section => !batches.has(section.i) && section.size >= advance + (middle ? 6 : 3));
+    if (!eligible.length) return false;
+    const target = eligible[Math.floor(random() * Math.min(eligible.length, middle ? 4 : 2))];
+    const before = middle ? Math.round((target.size - advance) * (.26 + random() * .48)) : 0;
+    batches.set(target.i, [{ size: before }, ...pieces.map(piece => ({ piece })), { size: target.size - advance - before }]);
+    return true;
+  };
+  const has = (style: RouteStyle) => styles.includes(style);
+  // Place speed sections before allocating the shorter technical zones.
+  const speedRuns = has('speed') ? 1 + Math.floor(count / 330) : has('mixed') ? 1 + Math.floor(count / 740) : 0;
+  for (let i = 0; i < speedRuns; i++) {
+    if (!insert([stockPiece('long'), stockPiece('long')], 112, false)) insert([stockPiece('long')], 56, false);
+  }
+  const mountainRuns = terrain === 0 ? 0 : has('mountain') ? 1 + Math.floor(terrain * count / 185)
+    : has('mixed') ? Math.floor(terrain * count / 200 + .5) : Math.floor(terrain * count / 620);
+  for (let i = 0; i < mountainRuns; i++) {
+    const steep = level >= 5 && terrain > .55 && random() < terrain;
+    const up = stockPiece(steep ? 'steepClimb' : 'climb');
+    const down = stockPiece(steep ? 'steepDescent' : 'descent');
+    const span = stockPiece('raisedSpan');
+    const sequence = i % 3 === 2 ? [down, span, up] : [up, span, down];
+    insert(sequence, (up.length + down.length + span.length) / SOCKET_UNIT, true);
+  }
+  const technical = has('technical') || has('mountain') || has('mixed');
+  const corners = technical ? Math.max(1, Math.round((options.winding / 100) * (1 + level / 4 + count / 150))) : 0;
+  if (safe.has('chicane')) {
+    for (let i = 0; i < corners; i++) insert([stockPiece('chicane', random() < .5 ? 1 : -1)], straightUnits.chicane!, true);
+  }
+  const stunts = tricks === 0 ? 0 : has('stunt') ? Math.max(1, Math.round(tricks * (2 + count / 105)))
+    : has('mixed') ? Math.round(tricks * count / 500) : 0;
+  const attractions: Kind[] = ['jump', 'loop', 'barrel', 'spiral', 'vertical', 'asyncLoop', 'taperLoop'];
+  const available = attractions.filter(kind => safe.has(kind) && (grades[kind] ?? 1) <= Math.max(level, has('stunt') ? 6 : 1));
+  const first = Math.floor(random() * available.length);
+  for (let i = 0; i < stunts && available.length; i++) {
+    const kind = available[(first + i) % available.length];
+    insert([stockPiece(kind)], straightUnits[kind]!, true);
+  }
+  return plan.flatMap((slot, index) => batches.get(index) ?? [slot]);
+}
+
+function* planSections(count: number, level: number, lanes: number, magnet: number, seed: number,
+  selection: readonly Kind[], options: RouteOptions, landscape?: WorldPlan): Generator<number, Generated | undefined> {
+  const required = new Set(selection);
+  if (count < 24 || [...required].some(kind => routeTurns.includes(kind))) return;
+  if (lanes === 1 && required.has('shuffle')) throw new Error('Для детали «Перемешивание» нужны две дорожки или больше.');
+  const safe = new Set<Kind>();
+  const candidates: Kind[] = [...new Set<Kind>(['chicane', 'jump', 'loop', 'barrel', 'spiral', 'vertical', 'asyncLoop', 'taperLoop', ...selection])];
+  for (const kind of candidates) {
+    if (!straightUnits[kind] || kind === 'shuffle') continue;
+    const test = compileLayout({ name: kinds[kind], lanes, pieces: [stockPiece(kind)] });
+    if (!test.problems.size && test.courses.every(rail => isDriveable(rail.points, magnet, true))) safe.add(kind);
+  }
+  if (selection.some(kind => straightUnits[kind] && kind !== 'shuffle' && !safe.has(kind))) return;
+  const entry = lanes > 1 ? [stockPiece('shuffle'), stockPiece('start')] : [stockPiece('start')];
+  const speed = options.styles.length === 1 && options.styles[0] === 'speed';
+  let best: { result: Generated; score: number } | undefined;
+  let inspected = 0;
+  for (let attempt = 0; attempt < 21; attempt++) {
+    yield attempt + 1;
+    const random = makeRandom((seed + attempt * 4099) >>> 0);
+    const traversing = !speed && count >= 180 && attempt % 5 === 3;
+    const side = Math.round(410 + Math.min(280, count * .37) + (100 - options.density) * 3.4);
+    const shape = traversing ? diagonalFootprint(Math.floor(random() * infieldShapes.length), side, random) : undefined;
+    const points = shape?.points ?? sectionFootprint(count, lanes, level, options, attempt % 7, random);
+    const slots = connect(points, -1, shape ? [] : entry, () =>
+      !speed && level >= 5 && random() < (level - 4) / 17 ? 'bank' : 'turn',
+      !speed && level >= 4, new Map(), [stockPiece('straight'), stockPiece('straight')], shape?.crossings ?? []);
+    if (!slots) continue;
+    const angled = shape ? diagonalLinks(slots, lanes, level, random, true)
+      : count >= 85 && attempt % 5 !== 4 ? chamferSections(slots, lanes, level, random)
+        ?? (!speed && count >= 180 ? diagonalLinks(slots, lanes, level, random) : undefined) : undefined;
+    if (shape && !angled) continue;
+    const reserved = reserve(angled ?? slots, required, attempt, lanes);
+    if (!reserved) continue;
+    const minimum = Math.max(count, required.size);
+    // Keep the route sockets in place if the first assignment of sections will not fit.
+    let built: Piece[] | null = null;
+    for (let assignment = 0; assignment < 2 && !built; assignment++) {
+      const zoned = fillSections(reserved, options, count, level, safe, random);
+      built = fill(zoned, minimum, ['short', 'straight', 'long'], level, random, count + CLOSURE_BUDGET - minimum);
+    }
+    if (!built) continue;
+    const start = built.findIndex(piece => piece.kind === 'start');
+    const pieces = built.slice(start).concat(built.slice(0, start));
+    if (lanes > 1 && pieces.at(-1)?.kind !== 'shuffle') continue;
+    const layout: Layout = { name: 'Трасса ' + count + ' × ' + level, pieces, lanes };
+    let network = compileLayout(layout);
+    if (!network.closed || !network.courses.every(route => isDriveable(route.points, magnet, true))) continue;
+    if (required.has('boost')) network = placeBoosts(layout, network, magnet);
+    if (!network.closed || firstUnsafeBoost(layout, network, magnet) >= 0 || selection.some(kind => !pieces.some(piece => piece.kind === kind))) continue;
+    const center = centerBoard(network);
+    if (!fitsBoard(network, center)) continue;
+    const bounds = boardBounds(network);
+    const width = bounds.maxX - bounds.minX, height = bounds.maxZ - bounds.minZ;
+    const inner = infieldShare(network);
+    const area = width * height;
+    const site = landscape && placeInLandscape(landscape, network, pieces.map(piece => piece.kind));
+    finishBoard(layout, network, site ? site.center : center, options.density);
+    const score = inner * 3.2 + (shape ? .18 : 0) + (angled ? .34 : 0)
+      - area / (BOARD_SIZE * BOARD_SIZE) * (options.density / 100) ** 2 * 3 - (site ? site.cost * .002 : 0);
+    if (!best || score > best.score) best = { result: { layout, network }, score };
+    if (++inspected >= (count > 950 ? 2 : 3)) break;
+  }
+  return best?.result;
+}
+
+function finishBoard(layout: Layout, network: Network, center: [number, number], density: number) {
+  const b = boardBounds(network);
+  const span = 2 * Math.max(b.maxX - center[0], center[0] - b.minX, b.maxZ - center[1], center[1] - b.minZ);
+  const margin = 26 + (100 - density) * .76 + (layout.lanes ?? 1) * 4;
+  layout.board = center;
+  layout.boardSize = Math.min(BOARD_SIZE, Math.max(100, Math.ceil((span + margin * 2) / 20) * 20));
+}
+
 export function* planTracks(count: number, level: number, lanes: number, magnet: number, seed = Date.now(),
-  selection: readonly Kind[] = [], legacyShuffle = false, world?: WorldSettings, profile: TrackProfile = 'auto'): Generator<number, Generated> {
+  selection: readonly Kind[] = [], legacyShuffle = false, world?: WorldSettings, profile: TrackProfile = 'auto', route?: RouteOptions): Generator<number, Generated> {
   if (!Number.isInteger(count) || count < MIN_PIECES || count > MAX_PIECES || !Number.isInteger(level) || level < 1 || level > 10
     || !Number.isInteger(lanes) || lanes < 1 || lanes > 4) throw new RangeError('Параметры генерации вне диапазона.');
   const site = world && !legacyShuffle && world.terrain > 10 && world.theme !== 'empty' ? planWorld(world) : undefined;
@@ -697,13 +865,28 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
   const ceiling = count + (legacyShuffle ? 0 : CLOSURE_BUDGET);
   let attempt = 0;
   let failure = '';
+  const options = route && !legacyShuffle ? parseRouteOptions(route) : undefined;
+  if (options) {
+    const plan = planSections(count, level, lanes, magnet, seed, selection, options, landscape);
+    let section = plan.next();
+    while (!section.done) {
+      yield ++attempt;
+      section = plan.next();
+    }
+    if (section.value) return section.value;
+    if (count >= 24 && !selection.length) throw new Error('Не удалось разместить секции. Измените плотность, набор стилей или seed.');
+  }
   for (let size = min; size <= ceiling; size++) {
-    const candidates = planExact(size, level, lanes, magnet, seed, selection, legacyShuffle, size === count || legacyShuffle ? 30 : 6, world, profile, landscape);
+    const candidates = planExact(size, level, lanes, magnet, seed, selection, legacyShuffle, size === count || legacyShuffle ? 30 : 6, world, profile, landscape, options);
     try {
       let candidate = candidates.next();
       while (!candidate.done) {
         yield ++attempt;
         candidate = candidates.next();
+      }
+      if (options) {
+        const { layout, network } = candidate.value;
+        finishBoard(layout, network, layout.board ?? centerBoard(network), options.density);
       }
       return candidate.value;
     } catch (error) {

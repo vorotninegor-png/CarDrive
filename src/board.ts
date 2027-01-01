@@ -20,9 +20,9 @@ export function centerBoard(network: Network): BoardCenter {
   return [(minX + maxX) / 2, (minZ + maxZ) / 2];
 }
 
-export function fitsBoard(network: Network, center: BoardCenter) {
+export function fitsBoard(network: Network, center: BoardCenter, size = BOARD_SIZE) {
   const { minX, minZ, maxX, maxZ } = boardBounds(network);
-  const limit = BOARD_SIZE / 2 - 1;
+  const limit = size / 2 - 1;
   return minX >= center[0] - limit && maxX <= center[0] + limit
     && minZ >= center[1] - limit && maxZ <= center[1] + limit;
 }

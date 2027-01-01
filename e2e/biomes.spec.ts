@@ -30,7 +30,8 @@ for (const biome of references) test('checks the ' + biome.theme + ' route from 
   await page.locator('#difficulty').fill('8');
   await page.locator('#generator-lanes').selectOption('4');
   await page.locator('#track-seed').fill(biome.road);
-  await page.locator('#track-profile').selectOption('circuit');
+  await page.locator('#no-styles').click();
+  await page.locator('#generator-styles input[value="speed"]').check();
   await page.locator('#run-generation').click();
   await expect(page.locator('#generate-info')).toContainText('4 дор. · замкнута', { timeout: 35000 });
   await expect(page.locator('#scene canvas')).toHaveAttribute('data-landscape', 'ready', { timeout: 18000 });

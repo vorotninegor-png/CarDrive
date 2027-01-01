@@ -14,7 +14,7 @@ for (const seed of ['98765', '123', '16418']) {
     await page.locator('#difficulty').fill('10');
     await page.locator('#track-seed').fill(seed);
     await page.locator('#run-generation').click();
-    await expect(page.locator('#generate-info')).toContainText('400 элементов · сложность 10 · 4 дор. · замкнута');
+    await expect(page.locator('#generate-info')).toContainText('сложность 10 · 4 дор. · замкнута · задано 400');
     await page.screenshot({ path: info.outputPath('infield-' + seed + '.png') });
 
     await page.locator('#generate').getByRole('button', { name: 'Играть', exact: true }).click();

@@ -35,16 +35,16 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   const parts = generator.locator('#generator-parts input');
   await expect(parts).toHaveCount(39);
   await expect(generator.locator('#generator-parts input:checked')).toHaveCount(0);
-  await generator.getByRole('button', { name: 'Выбрать все', exact: true }).click();
+  await generator.locator('#all-parts').click();
   await expect(generator.locator('#generator-parts input:checked')).toHaveCount(39);
-  await generator.getByRole('button', { name: 'Снять все', exact: true }).click();
+  await generator.locator('#no-parts').click();
   await expect(generator.locator('#generator-parts input:checked')).toHaveCount(0);
   await generator.getByLabel('Мост', { exact: true }).check();
   await generator.getByRole('spinbutton', { name: 'Число элементов' }).fill('100');
-  await generator.getByRole('slider').focus();
+  await page.locator('#difficulty').focus();
   await page.keyboard.press('End');
   await generator.getByRole('button', { name: 'Сгенерировать' }).click();
-  await expect(page.locator('#generate-info')).toContainText('100 элементов · сложность 10');
+  await expect(page.locator('#generate-info')).toContainText('сложность 10 · 1 дор. · замкнута · задано 100');
   const originalTrack = await page.locator('#course-tag').textContent();
   await generator.getByText('Окружение', { exact: true }).click();
   await page.locator('#world-theme').selectOption('forest');
@@ -58,11 +58,14 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   await page.locator('#piece-count').fill('2501');
   await page.locator('#run-generation').click();
   await expect(page.locator('#generate-info')).toContainText('Осталась предыдущая трасса.');
-  await expect(page.locator('#course-tag')).toContainText('100 эл.');
+  await expect(page.locator('#course-tag')).toHaveText(originalTrack ?? '');
   await generator.getByRole('spinbutton', { name: 'Число элементов' }).fill('1000');
   await page.locator('#generator-lanes').selectOption('4');
   await generator.getByRole('button', { name: 'Сгенерировать' }).click();
-  await expect(page.locator('#generate-info')).toContainText('1000 элементов · сложность 10');
+  await expect(page.locator('#generate-info')).toContainText('сложность 10 · 4 дор. · замкнута · задано 1000');
+  const generatedCount = Number((await page.locator('#generate-info').innerText()).match(/^\d+/)?.[0]);
+  expect(generatedCount).toBeGreaterThanOrEqual(1000);
+  expect(generatedCount).toBeLessThanOrEqual(1024);
   await generator.getByRole('button', { name: 'Играть', exact: true }).click();
   await expect(page.locator('#race')).toBeVisible();
   await expect(page.locator('#laps')).toHaveText('1 / 4');
@@ -135,7 +138,7 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
     expect(await tile.locator('canvas').evaluate((canvas: HTMLCanvasElement) =>
       canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height).data.some((value, index) => index % 4 === 3 && value > 0))).toBe(true);
   }
-  await expect(editor.getByRole('listbox').locator('option')).toHaveCount(1000);
+  await expect(editor.getByRole('listbox').locator('option')).toHaveCount(generatedCount);
   await editor.getByRole('button', { name: 'Новая трасса' }).click();
   await page.locator('#editor-lanes').selectOption('1');
   for (let i = 0; i < 4; i++) await editor.getByRole('button', { name: 'Средняя прямая', exact: true }).click();
@@ -215,7 +218,7 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   await page.keyboard.press('End');
   const started = Date.now();
   await page.locator('#run-generation').click();
-  await expect(page.locator('#generate-info')).toContainText('2500 элементов · сложность 10', { timeout: 35000 });
+  await expect(page.locator('#generate-info')).toContainText('сложность 10 · 4 дор. · замкнута · задано 2500', { timeout: 35000 });
   await generator.getByRole('button', { name: 'Играть', exact: true }).click();
   await expect(page.locator('#laps')).toHaveText('1 / 4');
   const largeMemory = (await cdp.send('Performance.getMetrics')).metrics.find(metric => metric.name === 'JSHeapUsedSize')!.value;

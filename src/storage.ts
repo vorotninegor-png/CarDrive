@@ -1,17 +1,18 @@
 
+import { BOARD_SIZE } from './board';
 import { decorNames, parseWorld, type Decoration } from './world-layout';
 import { CLOSURE_BUDGET, MAX_PIECES, kinds, type Layout, type Piece, type Kind } from './track';
 
 export interface SavedTrack { id: string; date: number; layout: Layout }
 type PackedPiece = [Kind, number, number, number, number[][]?, number?, number?, number?, boolean?, Piece['spline']?, true?, Piece['jumpAngles']?];
-type PackedTrack = [string, number, string, PackedPiece[], number?, Layout['board']?, Layout['world']?, Decoration[]?];
+type PackedTrack = [string, number, string, PackedPiece[], number?, Layout['board']?, Layout['world']?, Decoration[]?, number?];
 const PREFIX = 'cardrive.rails.v2.';
 const pack = (tracks: SavedTrack[]) => JSON.stringify(tracks.map(({ id, date, layout }) =>
-  [id, date, layout.name, layout.pieces.map(p => [p.kind, p.length, p.angle, p.rotation, p.controls, p.rise, p.radius, p.bank, p.localControls, p.spline, p.stock, p.jumpAngles]), layout.lanes, layout.board, layout.world, layout.decorations]));
+  [id, date, layout.name, layout.pieces.map(p => [p.kind, p.length, p.angle, p.rotation, p.controls, p.rise, p.radius, p.bank, p.localControls, p.spline, p.stock, p.jumpAngles]), layout.lanes, layout.board, layout.world, layout.decorations, layout.boardSize]));
 function read(key: string): SavedTrack[] {
   try {
-    return (JSON.parse(localStorage.getItem(PREFIX + key) ?? '[]') as PackedTrack[]).map(([id, date, name, pieces, lanes, board, world, decorations]) => ({
-      id, date, layout: { name, lanes: lanes ?? 1, board: board ?? undefined, world: world ?? undefined, decorations: decorations ?? undefined, pieces: pieces.map(([kind, length, angle, rotation, controls, rise, radius, bank, localControls, spline, stock, jumpAngles]) => ({
+    return (JSON.parse(localStorage.getItem(PREFIX + key) ?? '[]') as PackedTrack[]).map(([id, date, name, pieces, lanes, board, world, decorations, boardSize]) => ({
+      id, date, layout: { name, lanes: lanes ?? 1, board: board ?? undefined, boardSize: validBoardSize(boardSize) ? boardSize : undefined, world: world ?? undefined, decorations: decorations ?? undefined, pieces: pieces.map(([kind, length, angle, rotation, controls, rise, radius, bank, localControls, spline, stock, jumpAngles]) => ({
         kind, length, angle, rotation, controls: controls ?? undefined, rise: rise ?? undefined,
         radius: radius ?? undefined, bank: bank ?? undefined, localControls: localControls || undefined, spline: spline ?? undefined, stock: stock === true || undefined, jumpAngles: jumpAngles ?? undefined,
       })) },
@@ -49,8 +50,12 @@ export function exportLayout(layout: Layout) {
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(href), 1000);
 }
+function validBoardSize(size: unknown): size is number {
+  return typeof size === 'number' && Number.isFinite(size) && size >= 100 && size <= BOARD_SIZE;
+}
+
 export function parseLayout(text: string): Layout {
-  const value = JSON.parse(text) as { name?: unknown; pieces?: unknown; format?: unknown; lanes?: unknown; board?: unknown; world?: unknown; decorations?: unknown };
+  const value = JSON.parse(text) as { name?: unknown; pieces?: unknown; format?: unknown; lanes?: unknown; board?: unknown; boardSize?: unknown; world?: unknown; decorations?: unknown };
   if (value.format !== 'cardrive-track-1' || typeof value.name !== 'string' || !Array.isArray(value.pieces)
       || value.pieces.length > MAX_PIECES + CLOSURE_BUDGET) throw new Error('Неизвестный формат трассы.');
   const pieces: Piece[] = value.pieces.map(p => {
@@ -87,13 +92,14 @@ export function parseLayout(text: string): Layout {
   const lanes = value.lanes ?? 1;
   if (typeof lanes !== 'number' || !Number.isInteger(lanes) || lanes < 1 || lanes > 4) throw new Error('Число дорожек должно быть от 1 до 4.');
   const board = value.board;
+  if (value.boardSize !== undefined && (!board || !validBoardSize(value.boardSize))) throw new Error('Недопустимый размер площадки.');
   if (board !== undefined && (!Array.isArray(board) || board.length !== 2 || !board.every(n => typeof n === 'number' && Number.isFinite(n)))) {
     throw new Error('Недопустимое положение площадки.');
   }
   const decorations = Array.isArray(value.decorations) ? value.decorations.slice(0, 300).filter(part =>
     part && Object.hasOwn(decorNames, part.kind) && [part.x, part.z, part.angle, part.scale].every(Number.isFinite)
     && Math.abs(part.x) < 4000 && Math.abs(part.z) < 4000 && part.scale >= .2 && part.scale <= 4) as Decoration[] : undefined;
-  return { name: value.name.slice(0, 80), pieces, lanes, board: board as Layout['board'],
+  return { name: value.name.slice(0, 80), pieces, lanes, board: board as Layout['board'], boardSize: value.boardSize as number | undefined,
     world: parseWorld(value.world), decorations };
 }
 export function forget(id: string) {

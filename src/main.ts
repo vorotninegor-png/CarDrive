@@ -3,8 +3,11 @@ import { worldAudio } from './world-audio';
 import { clearance as decorClearance, decorNames, defaults, parseWorld, randomWorld, themes, worldEffects, worldPresets, type WorldEffect, type Decoration } from './world-layout';
 import { isTurnModule } from './track-shapes';
 import { autoClose, kinds, generatorPalette, editorPalette, MAX_PIECES, type Layout, type Piece } from './track';
-import { buildTrack, planTracks, profiles, trackSeed, type TrackProfile } from './generator';
-import { BOARD_SIZE, centerBoard, fitsBoard } from './board';
+import { buildTrack, planTracks, trackSeed } from './generator';
+import { parseRouteOptions, routeStyles, type RouteOptions, type RouteStyle } from './route-options';
+import type { Reply as RouteReply, Request as RouteRequest } from './route-worker';
+import RouteWorker from './route-worker?worker&inline';
+import { BOARD_SIZE, boardBounds, centerBoard, fitsBoard } from './board';
 import { stockPiece, closeStockStraights } from './stock';
 import { compileLayout, type Network } from './network';
 import { RoadCollision } from './road-collision';
@@ -161,6 +164,7 @@ function start() {
   let startTime = 0;
   let resumable = false;
   let screen: Screen = 'menu';
+  let generation: AbortController | undefined;
   const navigation: Screen[] = [];
   let resumeCamera: Mode = 'chase';
   let selected = -1;
@@ -201,7 +205,7 @@ function start() {
       validation = {
         network: course, magnet: strength,
         boostIssue: unsafe < 0 ? '' : 'Ускоритель № ' + (unsafe + 1) + ' расположен перед опасным участком. Перенесите его на безопасную прямую.',
-        issue: layout.board && !fitsBoard(course, layout.board) ? 'Трасса выходит за пределы площадки.'
+        issue: layout.board && !fitsBoard(course, layout.board, layout.boardSize) ? 'Трасса выходит за пределы площадки.'
           : course.courses.every(lane => isDriveable(lane.points, strength, true)) ? ''
           : 'На выбранной силе магнита есть участок без достижимой безопасной скорости. Смягчите геометрию или увеличьте магнит.',
       };
@@ -276,6 +280,7 @@ function start() {
     });
   }
   function open(next: Screen, returning = false) {
+    if (screen === 'generate' && next !== 'generate') generation?.abort();
     if (next === 'local-setup' && lan.lobby) {
       const info = find(screen + '-info');
       if (info) info.textContent = 'Перед локальным заездом покиньте сетевую комнату.';
@@ -368,10 +373,10 @@ function start() {
     mutator(pieces);
     const next = { ...layout, pieces: pieces.filter(p => p.kind !== 'join') };
     const fit = compileLayout(next);
-    if (next.board && !fitsBoard(fit, next.board)) {
+    if (next.board && !fitsBoard(fit, next.board, next.boardSize)) {
       selected = previousSelection;
       renderEditor();
-      note(`Деталь выходит за пределы площадки ${BOARD_SIZE} × ${BOARD_SIZE} м.`);
+      note(`Деталь выходит за пределы площадки ${next.boardSize ?? BOARD_SIZE} м.`);
       return;
     }
     remember();
@@ -617,7 +622,7 @@ function start() {
     const next = { ...layout, lanes: +lanes.value, pieces: +lanes.value === 1
       ? layout.pieces.filter(piece => piece.kind !== 'shuffle') : layout.pieces };
     const fit = compileLayout(next);
-    if (next.board && !fitsBoard(fit, next.board)) {
+    if (next.board && !fitsBoard(fit, next.board, next.boardSize)) {
       lanes.value = String(course.count);
       note('Дополнительные дорожки выходят за пределы площадки.');
       return;
@@ -651,7 +656,7 @@ function start() {
     const check = (pieces: Piece[]) => {
       if (pieces.length > MAX_PIECES) return false;
       const fit = compileLayout({ ...layout, pieces });
-      return fit.closed && (!layout.board || fitsBoard(fit, layout.board));
+      return fit.closed && (!layout.board || fitsBoard(fit, layout.board, layout.boardSize));
     };
     const result = (layout.board ? closeStockStraights(parts, check, tail) : null)
       ?? autoClose(parts, course.count, check, tail);
@@ -712,11 +717,37 @@ function start() {
   const seedInput = input('track-seed');
   seedInput.value = setting('trackSeed') ?? '';
   const generatorLanes = find<HTMLSelectElement>('generator-lanes');
-  const profileSelect = find<HTMLSelectElement>('track-profile');
-  profileSelect.replaceChildren(...Object.entries(profiles).map(([id,title]) => new Option(title,id)));
-  const savedProfile = setting('trackProfile') ?? 'auto';
-  profileSelect.value = Object.hasOwn(profiles, savedProfile) ? savedProfile : 'auto';
-  profileSelect.onchange = () => rememberSetting('trackProfile', profileSelect.value);
+  let initialRoute = parseRouteOptions(null);
+  try { initialRoute = parseRouteOptions(JSON.parse(setting('routeOptions') ?? 'null')); } catch {}
+  const styleChecks = (Object.entries(routeStyles) as [RouteStyle, string][]).map(([style, title]) => {
+    const label = document.createElement('label');
+    const check = document.createElement('input');
+    check.type = 'checkbox';
+    check.value = style;
+    check.checked = initialRoute.styles.includes(style);
+    check.onchange = rememberRoute;
+    label.append(check, document.createTextNode(title));
+    find('generator-styles').append(label);
+    return { style, check };
+  });
+  const routeFields = Object.fromEntries((['winding', 'elevation', 'stunts', 'density'] as const).map(key => {
+    const field = input('route-' + key);
+    field.value = String(initialRoute[key]);
+    const show = () => { find('route-' + key + '-value').textContent = field.value + '%'; };
+    field.oninput = () => { show(); rememberRoute(); };
+    show();
+    return [key, field];
+  })) as Record<Exclude<keyof RouteOptions, 'styles'>, HTMLInputElement>;
+  function collectRoute(): RouteOptions {
+    return { styles: styleChecks.filter(({ check }) => check.checked).map(({ style }) => style),
+      winding: routeFields.winding.valueAsNumber, elevation: routeFields.elevation.valueAsNumber,
+      stunts: routeFields.stunts.valueAsNumber, density: routeFields.density.valueAsNumber };
+  }
+  function rememberRoute() { rememberSetting('routeOptions', JSON.stringify(collectRoute())); }
+  for (const [id, checked] of [['all-styles', true], ['no-styles', false]] as const) button(id).onclick = () => {
+    styleChecks.forEach(({ check }) => { check.checked = checked; });
+    rememberRoute();
+  };
   const worldSelect = find<HTMLSelectElement>('world-theme');
   worldSelect.replaceChildren(...Object.entries(themes).map(([id, title]) => new Option(title, id)));
   const worldValues = { theme: worldSelect, seed: input('world-seed'), density: input('world-density'),
@@ -791,6 +822,38 @@ function start() {
   }
   showDifficulty();
   difficulty.oninput = () => { showDifficulty(); rememberSetting('difficulty', difficulty.value); };
+  async function generateLayout(request: RouteRequest, signal: AbortSignal, progress: (attempt: number) => void) {
+    let worker: Worker | undefined;
+    try { worker = new RouteWorker(); } catch {}
+    if (worker) {
+      const current = worker;
+      const abort = () => current.terminate();
+      try {
+        return await new Promise<Layout>((resolve, reject) => {
+          signal.addEventListener('abort', () => { abort(); reject(signal.reason); }, { once: true });
+          current.onmessage = ({ data }: MessageEvent<RouteReply>) => {
+            if ('attempt' in data) progress(data.attempt);
+            else if ('layout' in data) resolve(data.layout);
+            else reject(new Error(data.error));
+          };
+          current.onerror = () => reject(new Error('Не удалось запустить генерацию трассы.'));
+          current.postMessage(request);
+        });
+      } finally { abort(); }
+    }
+    const { count, level, lanes, magnet, seed, selection, world, options } = request;
+    const routes = planTracks(count, level, lanes, magnet, seed, selection, false, world, 'auto', options);
+    let result = routes.next();
+    while (!result.done) {
+      progress(result.value);
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      signal.throwIfAborted();
+      result = routes.next();
+    }
+    return result.value.layout;
+  }
+  const cancelGeneration = button('cancel-generation');
+  cancelGeneration.onclick = () => generation?.abort();
   find<HTMLFormElement>('generator').onsubmit = async e => {
     e.preventDefault();
     const form = e.currentTarget as HTMLFormElement;
@@ -802,36 +865,52 @@ function start() {
     const info = find('generate-info');
     const spinner = find('generation-busy');
     const status = (message: string) => { info.textContent = message; };
-    const nextPaint = () => new Promise<void>(resolve => requestAnimationFrame(() => setTimeout(resolve, 0)));
-    for (const field of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('input, select, button')) field.disabled = true;
+    const controller = new AbortController();
+    generation = controller;
+    const started = performance.now();
+    let attempts = 0;
+    const fields = [...form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('input, select, button')]
+      .filter(field => field !== cancelGeneration);
+    for (const field of fields) field.disabled = true;
     form.setAttribute('aria-busy', 'true');
     spinner.hidden = false;
+    cancelGeneration.hidden = false;
+    status('Планирование трассы…');
     try {
       const selectedKinds = checks.filter(({ check }) => check.checked).map(({ kind }) => kind);
       const seed = seedInput.value.trim();
       rememberSetting('trackSeed', seed);
       const effectiveSeed = seed || String(Date.now());
       const scenery = worldSettings(effectiveSeed);
-      const candidates = planTracks(size, level, laneCount, +magnet.value, trackSeed(effectiveSeed), selectedKinds, false, scenery, profileSelect.value as TrackProfile);
-      let result = candidates.next();
-      while (!result.done) {
-        status('Построение трассы · попытка ' + result.value);
-        await nextPaint();
-        result = candidates.next();
-      }
-      const { layout: generated, network } = result.value;
+      const options = collectRoute();
+      const generated = await generateLayout({ count: size, level, lanes: laneCount, magnet: +magnet.value,
+        seed: trackSeed(effectiveSeed), selection: selectedKinds, world: scenery, options }, controller.signal, attempt => {
+        attempts = attempt;
+        status('Построение трассы · попытка ' + attempt);
+      });
+      controller.signal.throwIfAborted();
+      const network = compileLayout(generated);
+      const bounds = boardBounds(network);
+      const territory = Math.round(bounds.maxX - bounds.minX) + ' × ' + Math.round(bounds.maxZ - bounds.minZ) + ' м';
+      const styles = options.styles.map(style => routeStyles[style]).join(', ') || 'Смешанная (авто)';
       selected = -1;
       undo.length = redo.length = 0;
       change({ ...generated, world: scenery }, true, true, network);
       status(generated.pieces.length + ' элементов · сложность ' + level + ' · ' + network.count + ' дор. · замкнута'
         + ' · задано ' + size + ' · для замыкания +' + (generated.pieces.length - size)
+        + ' · seed ' + effectiveSeed + ' · ' + styles + ' · трасса ' + territory
+        + ' · площадка ' + (generated.boardSize ?? BOARD_SIZE) + ' м'
+        + (input('world-diagnostics').checked ? ' · ' + ((performance.now() - started) / 1000).toFixed(2) + ' с · попыток ' + attempts : '')
         + (storageError ? ' · ' + storageError : ''));
     } catch (error) {
-      status((error as Error).message + ' Осталась предыдущая трасса.');
+      status(controller.signal.aborted ? 'Построение отменено. Осталась предыдущая трасса.'
+        : (error as Error).message + ' Осталась предыдущая трасса.');
     } finally {
-      for (const field of form.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLButtonElement>('input, select, button')) field.disabled = false;
+      generation = undefined;
+      for (const field of fields) field.disabled = false;
       form.removeAttribute('aria-busy');
       spinner.hidden = true;
+      cancelGeneration.hidden = true;
     }
   };
   document.querySelectorAll<HTMLButtonElement>('[data-lan]').forEach(node => {
