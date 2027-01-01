@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { boardBounds, fitsBoard } from '../src/board';
+import { BOARD_SIZE, boardBounds, centerBoard, fitsBoard } from '../src/board';
 import { infieldShare, planTracks, stuntParts, trackSeed } from '../src/generator';
 import { routeDefaults, type RouteOptions } from '../src/route-options';
 import { stockPiece } from '../src/stock';
@@ -14,7 +14,6 @@ function generate(count: number, level: number, lanes: number, seed: number, opt
 }
 
 it('plans distinct closed routes on 1–4 lanes up to 2500 stock pieces', () => {
-  const zones = [];
   for (const [count, level, lanes, seed, density] of [
     [100, 4, 1, 918, 28], [400, 8, 2, 46219, 70], [1000, 7, 3, 42, 80], [2500, 10, 4, 178, 90],
   ]) {
@@ -30,9 +29,9 @@ it('plans distinct closed routes on 1–4 lanes up to 2500 stock pieces', () => 
       const stock = stockPiece(piece.kind, Math.sign(piece.angle));
       return piece.length === stock.length && piece.radius === stock.radius;
     })).toBe(true);
-    zones.push(layout.boardSize);
+    expect(layout.boardSize).toBe(5040);
+    expect(layout.board).toEqual(centerBoard(network));
   }
-  expect(new Set(zones).size).toBeGreaterThanOrEqual(3);
 }, 30_000);
 
 it('repeats a seeded layout and substantially changes the route with a new seed', () => {
@@ -60,7 +59,13 @@ it('assigns different sections to speed, technical, mountain and stunt styles', 
 it('compacts the playing area independently of the stock width', () => {
   const spacious = generate(400, 7, 3, 512, { density: 0, styles: ['mixed'], stunts: 0 });
   const dense = generate(400, 7, 3, 512, { density: 100, styles: ['mixed'], stunts: 0 });
-  expect(dense.layout.boardSize).toBeLessThan(spacious.layout.boardSize!);
+  const area = ({ network }: typeof dense) => {
+    const bounds = boardBounds(network);
+    return (bounds.maxX - bounds.minX) * (bounds.maxZ - bounds.minZ);
+  };
+  expect(area(dense)).toBeLessThan(area(spacious));
+  expect(dense.layout.boardSize).toBe(BOARD_SIZE);
+  expect(spacious.layout.boardSize).toBe(BOARD_SIZE);
 }, 20_000);
 
 it('puts long diagonals through the infield and changes where stock bridges cross', () => {
@@ -120,6 +125,8 @@ it('uses the centre of the terrain on a 100-piece mountain route', () => {
     while (!route.done) route = plans.next();
     const { layout, network } = route.value;
     expect(network.closed, seed).toBe(true);
+    expect(layout.boardSize).toBe(BOARD_SIZE);
+    expect(layout.board).toEqual(centerBoard(network));
     const [cx, cz] = layout.board!;
     const b = boardBounds(network);
     const halfX = (b.maxX - b.minX) / 2, halfZ = (b.maxZ - b.minZ) / 2;

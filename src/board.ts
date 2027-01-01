@@ -1,6 +1,7 @@
 import type { Network } from './network';
 
-export const BOARD_SIZE = 2520;
+export const LEGACY_BOARD_SIZE = 2520;
+export const BOARD_SIZE = LEGACY_BOARD_SIZE * 2;
 export type BoardCenter = [number, number];
 
 export function boardBounds(network: Network) {

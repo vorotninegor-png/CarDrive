@@ -1,4 +1,4 @@
-import { BOARD_SIZE } from './board';
+import { LEGACY_BOARD_SIZE } from './board';
 import type { Network } from './network';
 
 export const themes = {
@@ -46,7 +46,6 @@ export type Decoration = { kind: DecorKind; x: number; z: number; angle: number;
 const size: Record<DecorKind, number> = { tree: 2.6, pine: 2.5, bush: 1.4, grass: .5, flower: .5, rock: 1.5,
   pit: 12, garage: 9, tower: 4, marshal: 1, flag: 2, sign: 2, cones: 3, containers: 7, falls: 8,
   ridge: 8, reeds: .7, fern: 1.2, pond: 13, building: 6, factory: 8, stand: 10, fence: 3, lamp: 1.3, banner: 3.2, tyres: 1 };
-const boardHalf = BOARD_SIZE / 2;
 const cell = 12;
 const key = (x: number, z: number) => Math.floor(x / cell) + ':' + Math.floor(z / cell);
 export function clearance(network: Network) {
@@ -99,7 +98,8 @@ export function resolveTheme(world: WorldSettings) {
   return world.theme === 'random' ? choices[Math.floor(randomWorld(world.seed)() * choices.length)] : world.theme;
 }
 const plants = new Set<DecorKind>(['tree', 'pine', 'bush', 'grass', 'flower', 'reeds', 'fern']);
-export function worldObjects(network: Network, options: WorldSettings, board: [number, number] = [0, 0]) {
+export function worldObjects(network: Network, options: WorldSettings, board: [number, number] = [0, 0], sizeOfBoard = LEGACY_BOARD_SIZE) {
+  const boardHalf = sizeOfBoard / 2;
   const rng = randomWorld(options.seed);
   const theme = resolveTheme(options);
   if (options.theme === 'random') rng();
@@ -144,8 +144,8 @@ export function worldObjects(network: Network, options: WorldSettings, board: [n
     const angle = trackside ? heading + Math.PI / 2 * side : axis;
     const radius = trackside ? 8 + rng() * 24 : 5 + rng() * (kind === 'ridge' ? 110 : 52);
     const acrossBoard = !['circuit', 'city', 'industrial'].includes(theme) && rng() < .38;
-    const x = acrossBoard ? board[0] + (rng() - .5) * (BOARD_SIZE - 48) : (point?.position.x ?? board[0]) + Math.cos(axis) * radius;
-    const z = acrossBoard ? board[1] + (rng() - .5) * (BOARD_SIZE - 48) : (point?.position.z ?? board[1]) + Math.sin(axis) * radius;
+    const x = acrossBoard ? board[0] + (rng() - .5) * (sizeOfBoard - 48) : (point?.position.x ?? board[0]) + Math.cos(axis) * radius;
+    const z = acrossBoard ? board[1] + (rng() - .5) * (sizeOfBoard - 48) : (point?.position.z ?? board[1]) + Math.sin(axis) * radius;
     const cover = .5 + .5 * Math.sin(x / 46 + phases[0] + Math.cos(z / 68)) * Math.cos(z / 53 + phases[1]);
     if (plants.has(kind) && rng() > (kind === 'grass' || kind === 'flower' ? 1 - .65 * cover : .17 + .83 * cover ** 2)) continue;
     const scale = plants.has(kind) ? .44 + rng() ** 1.6 * (theme === 'tropical' ? 1.64 : 1.15)

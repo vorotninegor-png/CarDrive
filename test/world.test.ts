@@ -177,3 +177,19 @@ it('fills continuous forest outside a road corridor without crossing the rails',
   expect(trees.some(tree => Math.abs(tree.x) > 800 && Math.abs(tree.z) > 800)).toBe(true);
   expect(trees.every(clearance(network))).toBe(true);
 });
+
+it('covers the doubled board without coarsening the roadbed height samples', async () => {
+  const { BOARD_SIZE, LEGACY_BOARD_SIZE } = await import('../src/board');
+  const { buildTerrain, readTerrain, terrainInput } = await import('../src/terrain-field');
+  const { layout, network } = buildTrack(40, 4, 2, 75, 918);
+  const world = { ...defaults, seed: 'Площадка 5040', theme: 'alpine' as const };
+  const board = layout.board!;
+  const kinds = layout.pieces.map(piece => piece.kind);
+  const field = readTerrain(buildTerrain(terrainInput(network, world, world.theme, board, -.69, kinds, BOARD_SIZE)));
+  expect(field.left).toBe(board[0] - 2520);
+  expect(field.near).toBe(board[1] - 2520);
+  expect(field.divisions).toBe(576);
+  expect(field.step).toBe(LEGACY_BOARD_SIZE / 288);
+  expect(field.step * field.divisions).toBe(5040);
+  expect(Number.isFinite(field.heightAt(board[0] + 2400, board[1] + 2400))).toBe(true);
+});

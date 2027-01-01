@@ -1,24 +1,22 @@
 import type { Network } from './network';
-import { BOARD_SIZE } from './board';
+import { LEGACY_BOARD_SIZE } from './board';
 import { randomWorld, type Theme, type WorldSettings } from './world-layout';
 import { erodeTerrain } from './terrain-noise';
 import { fade, landform } from './landform';
 import { planWorld } from './world-plan';
 import type { Kind } from './track';
 
-const divisions = 288;
-const stride = divisions + 1;
-const step = BOARD_SIZE / divisions;
+const baselineDivisions = 288;
 type WaterPoint = { x: number; z: number; width: number; level?: number };
 export type Lake = { x: number; z: number; radiusX: number; radiusZ: number; level: number; ice?: boolean };
 export type Ocean = { coast: { x: number; z: number }[]; level: number };
-export type TerrainInput = { samples: Float32Array; seed: string; terrain: number; theme: Theme; board: [number, number]; floor: number };
-export type TerrainData = { height: Float32Array; roadDistance: Float32Array; river: WaterPoint[]; stream?: WaterPoint[]; lake?: Lake; dryRiver?: WaterPoint[]; ocean?: Ocean; frost?: boolean; left: number; near: number; snowline: number };
+export type TerrainInput = { samples: Float32Array; seed: string; terrain: number; theme: Theme; board: [number, number]; floor: number; size: number };
+export type TerrainData = { height: Float32Array; roadDistance: Float32Array; river: WaterPoint[]; stream?: WaterPoint[]; lake?: Lake; dryRiver?: WaterPoint[]; ocean?: Ocean; frost?: boolean; left: number; near: number; snowline: number; size: number; divisions: number };
 export const grounded = new Set<Kind>(['start','short','straight','long','turn','bank','hairpin','flat45','flat90','flat135','flat180',
   'bank45','bank90','bank135','bank180','climb','descent','steepClimb','steepDescent','riseTurn','fallTurn','levelLink','boost','shuffle','wave','chicane']);
 const wetlands = new Set<Theme>(['alpine', 'snow', 'forest', 'conifer', 'canyon', 'coast', 'plains', 'tropical']);
 
-export function terrainInput(network: Network, world: WorldSettings, theme: Theme, board: [number, number], floor: number, kinds?: readonly Kind[]): TerrainInput {
+export function terrainInput(network: Network, world: WorldSettings, theme: Theme, board: [number, number], floor: number, kinds?: readonly Kind[], size = LEGACY_BOARD_SIZE): TerrainInput {
   const samples: number[] = [];
   for (const route of network.courses) {
     let last = -Infinity;
@@ -30,10 +28,11 @@ export function terrainInput(network: Network, world: WorldSettings, theme: Them
         !gap && up.y > .84 && kinds && grounded.has(kinds[piece]) ? 1 : 0, kinds?.[piece] === 'bridge' ? 1 : 0);
     }
   }
-  return { samples: Float32Array.from(samples), seed: world.seed, terrain: world.terrain, theme, board, floor };
+  return { samples: Float32Array.from(samples), seed: world.seed, terrain: world.terrain, theme, board, floor, size };
 }
 
-function sample(data: Float32Array, col: number, row: number) {
+function sample(data: Float32Array, col: number, row: number, divisions: number) {
+  const stride = divisions + 1;
   const i = Math.max(0, Math.min(divisions - 1, Math.floor(col)));
   const j = Math.max(0, Math.min(divisions - 1, Math.floor(row)));
   const u = Math.max(0, Math.min(1, col - i)), v = Math.max(0, Math.min(1, row - j)), a = j * stride + i;
@@ -41,8 +40,10 @@ function sample(data: Float32Array, col: number, row: number) {
     : data[a + stride + 1] * (u + v - 1) + data[a + 1] * (1 - v) + data[a + stride] * (1 - u);
 }
 
-export function buildTerrain({ samples, seed, terrain, theme, board, floor }: TerrainInput): TerrainData {
-  const left = board[0] - BOARD_SIZE / 2, near = board[1] - BOARD_SIZE / 2;
+export function buildTerrain({ samples, seed, terrain, theme, board, floor, size }: TerrainInput): TerrainData {
+  const divisions = Math.round(baselineDivisions * size / LEGACY_BOARD_SIZE);
+  const stride = divisions + 1, step = size / divisions;
+  const left = board[0] - size / 2, near = board[1] - size / 2;
   const distances = new Float32Array(stride ** 2).fill(160);
   const gradingRadius = 191;
   const bench = new Float32Array(stride ** 2);
@@ -72,10 +73,10 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor }: Te
     }
   }
   const rng = randomWorld(seed + ':water');
-  const { amplitude, high, phaseX, phaseZ, noise, height: natural } = landform(seed, theme, terrain, board);
+  const { amplitude, high, phaseX, phaseZ, noise, height: natural } = landform(seed, theme, terrain, board, size);
   const height = new Float32Array(distances.length);
-  const landscape = planWorld({ theme, terrain, seed, quality: 'high', density: 0, foliage: 0, time: 'day', weather: 'clear' });
-  if (!amplitude) return { height, roadDistance: distances, river: [], left, near, snowline: Infinity };
+  const landscape = planWorld({ theme, terrain, seed, quality: 'high', density: 0, foliage: 0, time: 'day', weather: 'clear' }, size);
+  if (!amplitude) return { height, roadDistance: distances, river: [], left, near, size, divisions, snowline: Infinity };
   for (let j = 0; j <= divisions; j++) for (let i = 0; i <= divisions; i++) {
     height[j * stride + i] = natural(left + i * step, near + j * step);
   }
@@ -86,7 +87,7 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor }: Te
     const native = height[i] * (.11 + .89 * blend) + 1.1 * (1 - blend);
     height[i] = Math.min(ceiling[i], native * (1 - shoulder) + bench[i] * shoulder);
   }
-  const probe = (data: Float32Array, x: number, z: number) => sample(data, (x - left) / step, (z - near) / step);
+  const probe = (data: Float32Array, x: number, z: number) => sample(data, (x - left) / step, (z - near) / step, divisions);
   const river: WaterPoint[] = [];
   let lake: Lake | undefined;
   let stream: WaterPoint[] | undefined;
@@ -109,7 +110,7 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor }: Te
         const sway = noise.perlin(phaseX, j / 43 + phaseZ) + noise.perlin(phaseX + 8, j / 17 + phaseZ) * .22;
         const planned = landscape.channelAt(z - board[1]);
         const desired = Math.abs(offset) < .1 && Number.isFinite(planned)
-          ? board[0] + planned + offset * BOARD_SIZE : board[0] + offset * BOARD_SIZE + 121 * sway;
+          ? board[0] + planned + offset * size : board[0] + offset * size + 121 * sway;
         const width = 8.5 + 6.5 * (noise.simplex(j / 35 + phaseX, phaseZ) + 1) / 2;
         const current = previousX ?? desired;
         let x: number | undefined, bestLocal = Infinity;
@@ -207,17 +208,18 @@ export function buildTerrain({ samples, seed, terrain, theme, board, floor }: Te
   const ocean = theme === 'coast' ? {
     level: .27,
     coast: Array.from({ length: 233 }, (_, i) => {
-      const z = board[1] + (i - 116) * step * 3;
+      const z = board[1] + (i - 116) * size / baselineDivisions * 3;
       return { x: board[0] + landscape.shore(z - board[1]), z };
     }),
   } : undefined;
   return { height, roadDistance: distances, river: theme === 'canyon' ? [] : river, dryRiver: theme === 'canyon' ? river : undefined,
-    stream, lake, ocean, frost: theme === 'snow', left, near, snowline: theme === 'snow' ? amplitude * .16 : theme === 'alpine' ? amplitude * .79 + 12 : Infinity };
+    stream, lake, ocean, frost: theme === 'snow', left, near, size, divisions, snowline: theme === 'snow' ? amplitude * .16 : theme === 'alpine' ? amplitude * .79 + 12 : Infinity };
 }
 
 export function readTerrain(data: TerrainData) {
-  return { ...data, divisions, step, heightAt: (x: number, z: number) => sample(data.height, (x - data.left) / step, (z - data.near) / step),
-    roadAt: (x: number, z: number) => sample(data.roadDistance, (x - data.left) / step, (z - data.near) / step) };
+  const step = data.size / data.divisions;
+  return { ...data, step, heightAt: (x: number, z: number) => sample(data.height, (x - data.left) / step, (z - data.near) / step, data.divisions),
+    roadAt: (x: number, z: number) => sample(data.roadDistance, (x - data.left) / step, (z - data.near) / step, data.divisions) };
 }
 
 export function terrainField(network: Network, world: WorldSettings, theme: Theme, board: [number, number], floor = -.69) {

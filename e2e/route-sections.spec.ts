@@ -21,7 +21,7 @@ test('changes section styles and density, cancels a route, and drives on the gen
   await page.locator('#run-generation').click();
   await expect(status).toContainText('seed Горный гребень · Скоростная, Техническая');
   await expect(status).toContainText('замкнута');
-  await expect(status).toContainText(/трасса \d+ × \d+ м · площадка \d+ м/);
+  await expect(status).toContainText(/трасса \d+ × \d+ м · площадка 5040 м/);
   const result = await status.textContent();
   await page.screenshot({ path: info.outputPath('circuit-400.png') });
 

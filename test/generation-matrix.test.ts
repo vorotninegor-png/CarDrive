@@ -68,7 +68,7 @@ it('uses the expanded 2520 m board for a long circuit', () => {
   const { network, layout } = buildTrack(2500, 10, 4, 75, 98765, ['bridge']);
   const xs = network.base.points.map(point => point.position.x);
   const zs = network.base.points.map(point => point.position.z);
-  expect(BOARD_SIZE).toBe(2520);
+  expect(BOARD_SIZE).toBe(5040);
   expect(Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...zs) - Math.min(...zs))).toBeGreaterThan(840);
   expect(fitsBoard(network, layout.board!)).toBe(true);
 });

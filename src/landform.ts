@@ -1,4 +1,4 @@
-import { BOARD_SIZE } from './board';
+import { LEGACY_BOARD_SIZE } from './board';
 import { landscapeNoise } from './terrain-noise';
 import { randomWorld, type Theme } from './world-layout';
 
@@ -11,7 +11,7 @@ export const fade = (value: number) => {
   return t * t * t * (10 + t * (-15 + t * 6));
 };
 
-export function landform(seed: string, theme: Theme, terrain: number, board: [number, number]) {
+export function landform(seed: string, theme: Theme, terrain: number, board: [number, number], size = LEGACY_BOARD_SIZE) {
   const rng = randomWorld(seed + ':terrain');
   const noise = landscapeNoise(Math.floor(rng() * 2 ** 32));
   const phaseX = rng() * 30, phaseZ = rng() * 30;
@@ -19,12 +19,12 @@ export function landform(seed: string, theme: Theme, terrain: number, board: [nu
   const amplitude = (elevations[theme] ?? 0) * terrain / 100;
   const high = ['alpine', 'snow', 'tropical', 'canyon', 'conifer'].includes(theme);
   // A single coastal edge, indented by coves and headlands instead of a flooded inland valley.
-  const shore = (z: number) => BOARD_SIZE * (.245 + .062 * noise.perlin(phaseX, z / 690 + phaseZ)
+  const shore = (z: number) => size * (.245 + .062 * noise.perlin(phaseX, z / 690 + phaseZ)
     + .087 * noise.simplex(phaseX + 7, z / 1070 + phaseZ)
     + .021 * Math.cos(z / 240 + phaseZ));
   function height(x: number, z: number) {
     if (!amplitude) return 0;
-    const px = (x - board[0]) / BOARD_SIZE, pz = (z - board[1]) / BOARD_SIZE;
+    const px = (x - board[0]) / size, pz = (z - board[1]) / size;
     const u = px * cos + pz * sin, v = -px * sin + pz * cos;
     const axis = u - .21 * noise.perlin(phaseX, v * 3.2 + phaseZ);
     const ring = 1 - Math.exp(-((axis * 2.85) ** 2));

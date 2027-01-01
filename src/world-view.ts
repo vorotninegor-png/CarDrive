@@ -1,3 +1,4 @@
+import { BOARD_SIZE, LEGACY_BOARD_SIZE } from './board';
 import {
   BoxGeometry, BufferGeometry, CanvasTexture, CircleGeometry, Color, ConeGeometry, CylinderGeometry, DoubleSide, Float32BufferAttribute, Group,
   IcosahedronGeometry, InstancedMesh, MeshBasicMaterial, MeshStandardMaterial, Object3D, PlaneGeometry, Points, PointsMaterial, SpotLight, SRGBColorSpace, Vector3,
@@ -133,12 +134,13 @@ export function worldView() {
   function replace(network: Network, layout: Layout, floor: number) {
     reset();
     const world = layout.world;
-    const generated = world ? worldObjects(network, world, layout.board) : { theme: 'empty' as const, objects: [] };
+    const extent = layout.boardSize === BOARD_SIZE ? BOARD_SIZE : LEGACY_BOARD_SIZE;
+    const generated = world ? worldObjects(network, world, layout.board, extent) : { theme: 'empty' as const, objects: [] };
     const manual = layout.decorations?.length ? layout.decorations.filter(clearance(network)) : [];
     const tier = worldTier(world?.quality);
     const objects = [...generated.objects, ...manual];
     if (world && layout.board && generated.theme !== 'empty') {
-      terrain = terrainView(network, world, generated.theme, layout.board, floor, ground[generated.theme], layout.pieces.map(piece => piece.kind), populate);
+      terrain = terrainView(network, world, generated.theme, layout.board, floor, ground[generated.theme], layout.pieces.map(piece => piece.kind), extent, populate);
       root.add(terrain.surface);
     } else populate();
     return { floorColor: ground[generated.theme], hasWorld: generated.theme !== 'empty' };

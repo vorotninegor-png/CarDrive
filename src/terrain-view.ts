@@ -15,7 +15,6 @@ import { waterView } from './water-view';
 import { landscapeBridges } from './landscape-bridges';
 import { roadbedSections } from './terrain-roadbed';
 
-const tiles = 6;
 const size = 48;
 const baseStep = 4;
 const clamp = (n: number) => Math.min(1, Math.max(0, n));
@@ -133,8 +132,9 @@ function buildView(data: TerrainData, network: Network, world: WorldSettings, th
   const rock = new Color(dry.has(theme) ? 0xa57b60 : 0x8e8a82);
   const snow = new Color(0xe4edf1), shade = new Color(), color = new Color();
   const noise = landscapeNoise(Math.floor(randomWorld(world.seed + ':material')() * 2 ** 32));
-  const native = landform(world.seed, theme, world.terrain, board);
+  const native = landform(world.seed, theme, world.terrain, board, data.size);
   const { step, left, near, height, divisions, heightAt, roadAt } = field;
+  const tiles = divisions / size;
   const stride = divisions + 1;
   const trail = new Set<number>();
   for (const position of [...network.base.points.map(point => point.position), ...data.river, ...(data.dryRiver ?? []), ...(data.ocean?.coast ?? []), ...(data.stream ?? []), ...(data.lake ? [data.lake] : [])]) {
@@ -330,9 +330,9 @@ function buildView(data: TerrainData, network: Network, world: WorldSettings, th
 }
 
 export function terrainView(network: Network, world: WorldSettings, theme: Theme, board: [number, number],
-  floor: number, groundColor: number, kinds: readonly Kind[], loaded: (terrain: ReturnType<typeof buildView>) => void) {
+  floor: number, groundColor: number, kinds: readonly Kind[], extent: number, loaded: (terrain: ReturnType<typeof buildView>) => void) {
   const surface = new Group();
-  const cacheKey = JSON.stringify([world.seed, theme, world.terrain, board, floor, kinds]);
+  const cacheKey = JSON.stringify([world.seed, theme, world.terrain, board, floor, kinds, extent]);
   let worker: Worker | undefined;
   let cancelled = false;
   let land: ReturnType<typeof buildView> | undefined;
@@ -346,7 +346,7 @@ export function terrainView(network: Network, world: WorldSettings, theme: Theme
   const cached = terrainCache.get(network);
   if (cached?.key === cacheKey) queueMicrotask(() => finish(cached.data));
   else {
-    const input = terrainInput(network, world, theme, board, floor, kinds);
+    const input = terrainInput(network, world, theme, board, floor, kinds, extent);
     const recover = () => {
       if (!cancelled) finish(buildTerrain(input));
     };

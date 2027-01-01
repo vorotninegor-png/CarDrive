@@ -16,7 +16,7 @@ import { skyView } from './sky-view';
 import { surfaceGrain } from './surface-texture';
 import { worldView } from './world-view';
 import type { BoostPads } from './boost-pads';
-import { BOARD_SIZE } from './board';
+import { BOARD_SIZE, LEGACY_BOARD_SIZE } from './board';
 import { DECK_DEPTH, ROAD_HALF_WIDTH, tableSurface, trackSupports } from './supports';
 import { pointIndex } from './driver';
 import { carColors } from './race-map';
@@ -536,7 +536,7 @@ export function view(host: HTMLElement) {
     }
     const kinds = layout.pieces.map(piece => piece.kind);
     const floor = layout.board ? tableSurface(network, kinds) : -.67;
-    const groundScale = (layout.boardSize ?? BOARD_SIZE) / BOARD_SIZE;
+    const groundScale = (layout.boardSize ?? LEGACY_BOARD_SIZE) / BOARD_SIZE;
     grid.scale.set(groundScale, 1, groundScale);
     surface.scale.set(groundScale, 1, groundScale);
     grid.position.set(layout.board?.[0] ?? 0, floor + .035, layout.board?.[1] ?? 0);

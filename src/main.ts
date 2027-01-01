@@ -7,7 +7,7 @@ import { buildTrack, planTracks, trackSeed } from './generator';
 import { parseRouteOptions, routeStyles, type RouteOptions, type RouteStyle } from './route-options';
 import type { Reply as RouteReply, Request as RouteRequest } from './route-worker';
 import RouteWorker from './route-worker?worker&inline';
-import { BOARD_SIZE, boardBounds, centerBoard, fitsBoard } from './board';
+import { BOARD_SIZE, LEGACY_BOARD_SIZE, boardBounds, centerBoard, fitsBoard } from './board';
 import { stockPiece, closeStockStraights } from './stock';
 import { compileLayout, type Network } from './network';
 import { RoadCollision } from './road-collision';
@@ -119,6 +119,7 @@ function start() {
   const lastTrack = history().find(item => item.layout.board)?.layout;
   let layout: Layout = lastTrack ? migrateTrack(lastTrack) : {
     ...buildTrack(120, 8, 4, +magnet.value, 16418).layout,
+    boardSize: BOARD_SIZE,
     world: { ...defaults, theme: 'circuit', seed: 'CarDrive',
       quality: matchMedia('(pointer: coarse)').matches ? 'low' : 'high' },
   };
@@ -205,7 +206,7 @@ function start() {
       validation = {
         network: course, magnet: strength,
         boostIssue: unsafe < 0 ? '' : 'Ускоритель № ' + (unsafe + 1) + ' расположен перед опасным участком. Перенесите его на безопасную прямую.',
-        issue: layout.board && !fitsBoard(course, layout.board, layout.boardSize) ? 'Трасса выходит за пределы площадки.'
+        issue: layout.board && !fitsBoard(course, layout.board, layout.boardSize ?? LEGACY_BOARD_SIZE) ? 'Трасса выходит за пределы площадки.'
           : course.courses.every(lane => isDriveable(lane.points, strength, true)) ? ''
           : 'На выбранной силе магнита есть участок без достижимой безопасной скорости. Смягчите геометрию или увеличьте магнит.',
       };
@@ -373,10 +374,10 @@ function start() {
     mutator(pieces);
     const next = { ...layout, pieces: pieces.filter(p => p.kind !== 'join') };
     const fit = compileLayout(next);
-    if (next.board && !fitsBoard(fit, next.board, next.boardSize)) {
+    if (next.board && !fitsBoard(fit, next.board, next.boardSize ?? LEGACY_BOARD_SIZE)) {
       selected = previousSelection;
       renderEditor();
-      note(`Деталь выходит за пределы площадки ${next.boardSize ?? BOARD_SIZE} м.`);
+      note(`Деталь выходит за пределы площадки ${next.boardSize ?? LEGACY_BOARD_SIZE} м.`);
       return;
     }
     remember();
@@ -622,7 +623,7 @@ function start() {
     const next = { ...layout, lanes: +lanes.value, pieces: +lanes.value === 1
       ? layout.pieces.filter(piece => piece.kind !== 'shuffle') : layout.pieces };
     const fit = compileLayout(next);
-    if (next.board && !fitsBoard(fit, next.board, next.boardSize)) {
+    if (next.board && !fitsBoard(fit, next.board, next.boardSize ?? LEGACY_BOARD_SIZE)) {
       lanes.value = String(course.count);
       note('Дополнительные дорожки выходят за пределы площадки.');
       return;
@@ -647,7 +648,7 @@ function start() {
     recordHistory();
     selected = -1;
     remember();
-    change({ name: 'Новая трасса', pieces: [], lanes: course.count, board: [0, 0] }, false);
+    change({ name: 'Новая трасса', pieces: [], lanes: course.count, board: [0, 0], boardSize: BOARD_SIZE }, false);
     renderEditor();
   };
   button('close-track').onclick = () => {
@@ -656,7 +657,7 @@ function start() {
     const check = (pieces: Piece[]) => {
       if (pieces.length > MAX_PIECES) return false;
       const fit = compileLayout({ ...layout, pieces });
-      return fit.closed && (!layout.board || fitsBoard(fit, layout.board, layout.boardSize));
+      return fit.closed && (!layout.board || fitsBoard(fit, layout.board, layout.boardSize ?? LEGACY_BOARD_SIZE));
     };
     const result = (layout.board ? closeStockStraights(parts, check, tail) : null)
       ?? autoClose(parts, course.count, check, tail);

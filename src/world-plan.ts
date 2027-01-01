@@ -1,19 +1,18 @@
-import { BOARD_SIZE } from './board';
+import { LEGACY_BOARD_SIZE } from './board';
 import { fade, landform } from './landform';
 import { erodeTerrain } from './terrain-noise';
 import { randomWorld, resolveTheme, type Theme, type WorldSettings } from './world-layout';
 
 const cells = 80;
 const stride = cells + 1;
-const step = BOARD_SIZE / cells;
-const edge = -BOARD_SIZE / 2;
 const riverThemes = new Set<Theme>(['alpine', 'snow', 'forest', 'conifer', 'canyon', 'coast', 'plains', 'tropical']);
 const isNatural = new Set<Theme>([...riverThemes, 'desert']);
 export type PlannedBasin = { x: number; z: number; radiusX: number; radiusZ: number };
 
-export function planWorld(world: WorldSettings) {
+export function planWorld(world: WorldSettings, size = LEGACY_BOARD_SIZE) {
+  const step = size / cells, edge = -size / 2;
   const theme = resolveTheme(world);
-  const surface = landform(world.seed, theme, world.terrain, [0, 0]);
+  const surface = landform(world.seed, theme, world.terrain, [0, 0], size);
   const height = new Float32Array(stride * stride);
   for (let j = 0; j <= cells; j++) for (let i = 0; i <= cells; i++) {
     height[j * stride + i] = surface.height(edge + i * step, edge + j * step);

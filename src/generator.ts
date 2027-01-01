@@ -7,7 +7,7 @@ import { randomWorld, type WorldSettings } from './world-layout';
 import { catalogRoute, routeTurns } from './catalog-route';
 import { diagonalRoute } from './diagonal-route';
 import { firstUnsafeBoost, safeBoost } from './boost-safety';
-import { BOARD_SIZE, boardBounds, centerBoard, fitsBoard } from './board';
+import { BOARD_SIZE, LEGACY_BOARD_SIZE, boardBounds, centerBoard, fitsBoard } from './board';
 import { isDriveable } from './dynamics';
 import { compileLayout, type Network } from './network';
 import { CORNER_CUT, SOCKET_UNIT, splitStockTurn, stockPiece, straightUnits, turnKinds } from './stock';
@@ -22,7 +22,7 @@ type Slot = { size: number } | { piece: Piece };
 type Crossing = { edge: number; offset: number; elevated: boolean; exact?: true };
 
 const COMPACT_SIDE = 400;
-const MAX_SIDE = Math.floor((BOARD_SIZE - 40) / 2);
+const MAX_SIDE = Math.floor((LEGACY_BOARD_SIZE - 40) / 2);
 const routeSide = (count: number, legacy: boolean) => legacy ? COMPACT_SIDE
   : Math.min(MAX_SIDE, Math.max(COMPACT_SIDE, Math.round(count * .28)));
 const CUTS = CORNER_CUT * 2;
@@ -552,9 +552,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
   let validPlacements = 0;
   function fitToLandscape(layout: Layout, network: Network) {
     if (!landscape) return { layout, network };
-    const bounds = route && required.size ? boardBounds(network) : undefined;
-    const placement = placeInLandscape(landscape, network, layout.pieces.map(piece => piece.kind),
-      bounds ? center => infieldPlacementCost(network, layout.pieces, bounds, center) : undefined);
+    const placement = placeInLandscape(landscape, network, layout.pieces.map(piece => piece.kind), route ? BOARD_SIZE : LEGACY_BOARD_SIZE);
     layout.board = placement.center;
     const naturallyRaised = layout.pieces.some(piece => piece.kind === 'raisedSpan');
     const cost = placement.cost - infieldShare(network) * 55 - (naturallyRaised && ['alpine', 'snow'].includes(landscape.theme) ? 14 : 0);
@@ -598,8 +596,8 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
       const layout: Layout = { name: 'Трасса ' + count + ' × ' + level, pieces, lanes };
       let network = compileLayout(layout);
       layout.board = centerBoard(network);
-      if (network.closed && fitsBoard(network, layout.board)) network = placeBoosts(layout, network, magnet);
-      if (network.closed && fitsBoard(network, layout.board) && firstUnsafeBoost(layout, network, magnet) < 0
+      if (network.closed && fitsBoard(network, layout.board, route ? BOARD_SIZE : LEGACY_BOARD_SIZE)) network = placeBoosts(layout, network, magnet);
+      if (network.closed && fitsBoard(network, layout.board, route ? BOARD_SIZE : LEGACY_BOARD_SIZE) && firstUnsafeBoost(layout, network, magnet) < 0
         && [...required].every(kind => pieces.some(piece => piece.kind === kind))
         && network.courses.every(route => isDriveable(route.points, magnet, true))) {
         const share = infieldShare(network);
@@ -617,7 +615,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
           return { layout, network };
         }
       }
-      reason = network.issue || (!fitsBoard(network, layout.board)
+      reason = network.issue || (!fitsBoard(network, layout.board, route ? BOARD_SIZE : LEGACY_BOARD_SIZE)
         ? `Компоновка выбранных деталей выходит за пределы площадки ${BOARD_SIZE} × ${BOARD_SIZE} м.`
         : 'С выбранными деталями не найден безопасный маршрут для всех дорожек.');
       continue;
@@ -638,7 +636,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
         const layout: Layout = { name: 'Трасса ' + count + ' × ' + level, pieces: diagonal, lanes };
         const network = compileLayout(layout);
         layout.board = centerBoard(network);
-        if (network.closed && fitsBoard(network, layout.board) && network.courses.every(route => isDriveable(route.points, magnet, true))) {
+        if (network.closed && fitsBoard(network, layout.board, route ? BOARD_SIZE : LEGACY_BOARD_SIZE) && network.courses.every(route => isDriveable(route.points, magnet, true))) {
           const fit = fitToLandscape(layout, network);
           if (fit) return fit;
         }
@@ -733,7 +731,7 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     let network = compileLayout(layout, true, legacyShuffle);
     if (!network.closed) { reason = network.issue; continue; }
     layout.board = centerBoard(network);
-    if (!fitsBoard(network, layout.board)) { reason = 'Маршрут вышел за границы площадки.'; continue; }
+    if (!fitsBoard(network, layout.board, route ? BOARD_SIZE : LEGACY_BOARD_SIZE)) { reason = 'Маршрут вышел за границы площадки.'; continue; }
     if (checkInfield && infieldShare(network) < .10) continue;
     if (!network.courses.every(rail => isDriveable(rail.points, magnet, true))) {
       reason = 'Для одной из дорожек нет безопасного темпа.'; continue;
@@ -878,12 +876,6 @@ function infieldFeatures(network: Network, pieces: Piece[], bounds: ReturnType<t
   return { diagonal: diagonal / network.base.length, inner: inner / network.base.length, nearest, bridges, bridgeCenter };
 }
 
-function infieldPlacementCost(network: Network, pieces: Piece[], bounds: ReturnType<typeof boardBounds>, center: [number, number]) {
-  const content = infieldFeatures(network, pieces, bounds, center);
-  if (content.nearest > .24 || content.inner < .13 || content.diagonal < .06) return Infinity;
-  return content.nearest * 15;
-}
-
 const compatibleBends: readonly Kind[] = ['flat45', 'bank45', 'flat90', 'bank90'];
 
 function reserveBends(plan: Slot[], required: ReadonlySet<Kind>, lanes: number) {
@@ -994,17 +986,17 @@ function* planSections(count: number, level: number, lanes: number, magnet: numb
       const bounds = boardBounds(network);
       const width = bounds.maxX - bounds.minX, height = bounds.maxZ - bounds.minZ;
       const area = width * height;
-      const site = landscape && placeInLandscape(landscape, network, pieces.map(piece => piece.kind),
-        mixedRoute ? position => infieldPlacementCost(network, pieces, bounds, position) : undefined);
-      finishBoard(layout, network, site ? site.center : center, options.density);
-      const features = infieldFeatures(network, pieces, bounds, layout.board);
+      const site = landscape && placeInLandscape(landscape, network, pieces.map(piece => piece.kind), BOARD_SIZE);
+      layout.board = center;
+      layout.boardSize = BOARD_SIZE;
+      const features = infieldFeatures(network, pieces, bounds, center);
       const fillsCenter = features.nearest <= .24 && features.inner >= .13 && features.diagonal >= .06;
       const turns = pieces.filter(piece => Math.abs(piece.angle) >= 45).length;
       const windingScore = Math.min(turns, 65) * (speed ? .002 : .022 + options.winding * .0003);
       const score = features.inner * 2.6 + features.diagonal * 4.7 + windingScore
         + (mixedRoute && fillsCenter ? .9 : 0) - features.nearest * .28
         + Math.min(2.5, features.bridgeCenter) * (speed ? .20 : .56) + (shape ? .38 : 0) + (variant === sweep ? .37 : 0)
-        - area / (BOARD_SIZE * BOARD_SIZE) * (options.density / 100) ** 2 * 2.4
+        - area / (LEGACY_BOARD_SIZE * LEGACY_BOARD_SIZE) * (options.density / 100) ** 2 * 2.4
         - (pieces.length - count) * .018 - (site ? site.cost * .002 : 0);
       const preferred = mixedRoute && fillsCenter;
       if (!best || preferred && !best.fillsCenter || preferred === best.fillsCenter && score > best.score) {
@@ -1019,19 +1011,11 @@ function* planSections(count: number, level: number, lanes: number, magnet: numb
   return best?.result;
 }
 
-function finishBoard(layout: Layout, network: Network, center: [number, number], density: number) {
-  const b = boardBounds(network);
-  const span = 2 * Math.max(b.maxX - center[0], center[0] - b.minX, b.maxZ - center[1], center[1] - b.minZ);
-  const margin = 26 + (100 - density) * .76 + (layout.lanes ?? 1) * 4;
-  layout.board = center;
-  layout.boardSize = Math.min(BOARD_SIZE, Math.max(100, Math.ceil((span + margin * 2) / 20) * 20));
-}
-
 export function* planTracks(count: number, level: number, lanes: number, magnet: number, seed = Date.now(),
   selection: readonly Kind[] = [], legacyShuffle = false, world?: WorldSettings, profile: TrackProfile = 'auto', route?: RouteOptions): Generator<number, Generated> {
   if (!Number.isInteger(count) || count < MIN_PIECES || count > MAX_PIECES || !Number.isInteger(level) || level < 1 || level > 10
     || !Number.isInteger(lanes) || lanes < 1 || lanes > 4) throw new RangeError('Параметры генерации вне диапазона.');
-  const site = world && !legacyShuffle && world.terrain > 10 && world.theme !== 'empty' ? planWorld(world) : undefined;
+  const site = world && !legacyShuffle && world.terrain > 10 && world.theme !== 'empty' ? planWorld(world, route ? BOARD_SIZE : LEGACY_BOARD_SIZE) : undefined;
   const landscape = site?.natural ? site : undefined;
   const min = legacyShuffle ? count : Math.max(count, new Set(selection).size);
   const ceiling = count + (legacyShuffle ? 0 : CLOSURE_BUDGET);
@@ -1064,7 +1048,8 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
       }
       if (options) {
         const { layout, network } = candidate.value;
-        finishBoard(layout, network, layout.board ?? centerBoard(network), options.density);
+        layout.board = centerBoard(network);
+        layout.boardSize = BOARD_SIZE;
       }
       if (!denseCatalog) return candidate.value;
       const { network, layout } = candidate.value;
