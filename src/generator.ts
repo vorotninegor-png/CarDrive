@@ -567,12 +567,13 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     || world.theme === 'random' && worldRandom!() < .60);
   const expandedSide = routeSide(count, legacyShuffle);
   const expandedAttempts = expandedSide > COMPACT_SIDE && attempts === 30 ? 3 : 0;
+  const denseCatalog = Boolean(route && selection.length > 12 && count >= 100 && count < 160);
   const preferInfield = !legacyShuffle && (level >= 3 || Boolean(route && selection.length))
-    && count >= (route && selection.length ? 100 : 180) && attempts === 30;
+    && count >= (route && selection.length ? 100 : 180) && (attempts === 30 || denseCatalog);
   const diagonalAttempts = preferInfield ? 10 : 0;
   const needsCatalog = !legacyShuffle && selection.some(kind => routeTurns.includes(kind) || isElevationModule(kind));
   const crossingAttempts = preferInfield && !needsCatalog && !required.has('hairpin') ? 12 : 0;
-  const infieldAttempts = preferInfield ? needsCatalog ? (route && required.size > 12 ? 54 : 32) : crossingAttempts + diagonalAttempts + 6 : 0;
+  const infieldAttempts = preferInfield ? needsCatalog ? (denseCatalog && attempts < 30 ? 18 : route && required.size > 12 ? 54 : 32) : crossingAttempts + diagonalAttempts + 6 : 0;
   const preferredAttempts = expandedAttempts + infieldAttempts;
   for (let pass = 0; pass < attempts + preferredAttempts; pass++) {
     const preferred = pass < preferredAttempts;
@@ -1036,6 +1037,7 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
   const ceiling = count + (legacyShuffle ? 0 : CLOSURE_BUDGET);
   let attempt = 0;
   let failure = '';
+  let reserveRoute: { candidate: Generated; quality: number } | undefined;
   const options = route && !legacyShuffle ? parseRouteOptions(route) : undefined;
   if (options) {
     const plan = planSections(count, level, lanes, magnet, seed, selection, options, landscape);
@@ -1047,8 +1049,13 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
     if (section.value) return section.value;
     if (count >= 24 && count < 1000 && !selection.length) throw new Error('Не удалось разместить секции. Измените плотность, набор стилей или seed.');
   }
+  const denseCatalog = Boolean(options && selection.length > 12 && count >= 100 && count < 136);
   for (let size = min; size <= ceiling; size++) {
-    const candidates = planExact(size, level, lanes, magnet, seed, selection, legacyShuffle, size === count || legacyShuffle ? 30 : 6, world, profile, landscape, options);
+    // When the short full catalogue barely fits, leave room for a different return towards the centre.
+    if (denseCatalog && reserveRoute && (size - min) % 6 !== 0 && size !== ceiling) continue;
+    const candidateSeed = denseCatalog ? (seed + (size - count) * 65537) >>> 0 : seed;
+    const candidates = planExact(size, level, lanes, magnet, candidateSeed, selection, legacyShuffle,
+      size === count || legacyShuffle ? 30 : 6, world, profile, landscape, options);
     try {
       let candidate = candidates.next();
       while (!candidate.done) {
@@ -1059,12 +1066,18 @@ export function* planTracks(count: number, level: number, lanes: number, magnet:
         const { layout, network } = candidate.value;
         finishBoard(layout, network, layout.board ?? centerBoard(network), options.density);
       }
-      return candidate.value;
+      if (!denseCatalog) return candidate.value;
+      const { network, layout } = candidate.value;
+      const features = infieldFeatures(network, layout.pieces, boardBounds(network), layout.board);
+      if (features.inner >= .14 && features.nearest < .25) return candidate.value;
+      const quality = features.inner * 3 + features.diagonal - features.nearest * .35;
+      if (!reserveRoute || quality > reserveRoute.quality) reserveRoute = { candidate: candidate.value, quality };
     } catch (error) {
       if (!(error instanceof RouteExhausted)) throw error;
       failure = error.message;
     }
   }
+  if (reserveRoute) return reserveRoute.candidate;
   throw new Error(failure || 'Увеличьте минимальную длину трассы для выбранного набора деталей.');
 }
 

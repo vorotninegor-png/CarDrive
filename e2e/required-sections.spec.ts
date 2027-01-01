@@ -3,8 +3,14 @@ import { pathToFileURL } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { generatorPalette } from '../src/track';
 
-for (const all of [false, true]) {
-  test('keeps ' + (all ? 'every chosen part' : 'one chosen bend') + ' on an infield route', async ({ page }, info) => {
+const cases = [
+  { all: false, count: 400, seed: '123' },
+  { all: true, count: 400, seed: '16418' },
+  { all: true, count: 100, seed: '98765' },
+];
+
+for (const { all, count, seed } of cases) {
+  test('keeps ' + (all ? 'all parts' : 'one chosen bend') + ' on an infield route of ' + count + ' pieces', async ({ page }, info) => {
     test.setTimeout(60_000);
     await page.goto(pathToFileURL(resolve('CarDrive.html')).href);
     await page.getByRole('button', { name: 'Генерация трассы', exact: true }).click();
@@ -13,12 +19,12 @@ for (const all of [false, true]) {
     if (all) await generation.locator('#all-parts').click();
     else await parts.getByLabel('Наклонный поворот 90°', { exact: true }).check();
     await expect(parts.locator('input:checked')).toHaveCount(all ? generatorPalette.length : 1);
-    await page.locator('#piece-count').fill('400');
+    await page.locator('#piece-count').fill(String(count));
     await page.locator('#generator-lanes').selectOption('4');
     await page.locator('#difficulty').fill('10');
-    await page.locator('#track-seed').fill(all ? '16418' : '123');
+    await page.locator('#track-seed').fill(seed);
     await page.locator('#run-generation').click();
-    await expect(page.locator('#generate-info')).toContainText('4 дор. · замкнута · задано 400', { timeout: 40000 });
+    await expect(page.locator('#generate-info')).toContainText('4 дор. · замкнута · задано ' + count, { timeout: 40000 });
     const present = await page.evaluate(() => {
       const [latest] = JSON.parse(localStorage.getItem('cardrive.rails.v2.history') ?? '[]');
       return (latest[3] as string[][]).map(piece => piece[0]);

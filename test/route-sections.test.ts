@@ -134,14 +134,15 @@ it('uses the centre of the terrain on a 100-piece mountain route', () => {
 }, 25_000);
 
 it('keeps required parts while selecting a route through the centre', () => {
-  const examples: { seed: string; count: number; selection: readonly Kind[] }[] = [
+  const examples: { seed: string; count: number; selection: readonly Kind[]; magnet?: number }[] = [
+    { seed: '98765', count: 100, selection: generatorPalette, magnet: 50 },
     { seed: '123', count: 400, selection: ['bank90'] },
     { seed: '16418', count: 400, selection: ['verticalHairpin'] },
     { seed: '16418', count: 400, selection: generatorPalette },
     { seed: '46219', count: 2500, selection: generatorPalette },
   ];
-  for (const { seed, count, selection } of examples) {
-    const plans = planTracks(count, 10, 4, 90, trackSeed(seed), selection, false, undefined, 'auto', routeDefaults);
+  for (const { seed, count, selection, magnet = 90 } of examples) {
+    const plans = planTracks(count, 10, 4, magnet, trackSeed(seed), selection, false, undefined, 'auto', routeDefaults);
     let route = plans.next();
     while (!route.done) route = plans.next();
     const { layout, network } = route.value;

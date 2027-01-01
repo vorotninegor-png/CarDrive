@@ -135,7 +135,9 @@ export function catalogRoute(count: number, lanes: number, required: ReadonlySet
   if (remaining < 0) return undefined;
   for (let i = 0; i < remaining; i += 2) {
     const leg = Math.floor(random() * legs.length);
-    const piece = stockPiece(i < 6 && count < 60 && !selected.includes('verticalHairpin') ? 'straight' : 'short');
+    const extend = varied && required.size > 12 && count < 160 && infield >= 5 && i < (infield % 5) * 2;
+    const piece = stockPiece(extend ? (infield % 2 ? 'long' : 'straight')
+      : i < 6 && count < 60 && !selected.includes('verticalHairpin') ? 'straight' : 'short');
     legs[leg].push(piece);
     opposite[leg].unshift(piece);
   }
