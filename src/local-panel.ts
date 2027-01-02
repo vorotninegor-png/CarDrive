@@ -1,3 +1,4 @@
+import { cameraNames, raceCameras, type RaceCameraMode } from './race-camera';
 import { firstUnsafeBoost } from './boost-safety';
 import { planTracks, trackSeed } from './generator';
 import { controlCodes, localRace, seats, type LocalOptions } from './local-race';
@@ -9,7 +10,7 @@ import { defaults, parseWorld, themes, worldPresets } from './world-layout';
 import type { Layout } from './track';
 import type { view } from './view';
 
-type Camera = 'first' | 'chase';
+
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const field = (id: string) => byId<HTMLInputElement | HTMLSelectElement>('local-' + id);
 const value = (id: string) => field(id).value;
@@ -40,12 +41,12 @@ export function localPanel(graphics: ReturnType<typeof view>, hooks: {
     const camera = document.createElement('select');
     label.append('Камера игрока ' + (i + 1) + ' · ' + seat.caption, camera);
     label.style.setProperty('--seat', uiColor(seat.color));
-    camera.append(new Option('Вид сзади', 'chase'), new Option('От первого лица', 'first'));
+    camera.append(...raceCameras.map(mode => new Option(cameraNames[mode], mode)));
     byId('local-cameras').append(label);
     return { label, camera };
   });
   let choices: Layout[] = [];
-  let session: { layout: Layout; network: Network; settings: LocalOptions; modes: Camera[]; race: ReturnType<typeof localRace> } | undefined;
+  let session: { layout: Layout; network: Network; settings: LocalOptions; modes: RaceCameraMode[]; race: ReturnType<typeof localRace> } | undefined;
   let huds: ReturnType<typeof makeHud>[] = [];
   let hudClock = 0;
   let buildRevision = 0;
@@ -182,7 +183,7 @@ export function localPanel(graphics: ReturnType<typeof view>, hooks: {
     }));
     results.hidden = false;
   }
-  function start(layout: Layout, network: Network, settings: LocalOptions, modes: Camera[]) {
+  function start(layout: Layout, network: Network, settings: LocalOptions, modes: RaceCameraMode[]) {
     const race = localRace(layout, network, settings);
     huds.forEach(hud => hud.map.destroy());
     viewports.replaceChildren();
@@ -208,7 +209,7 @@ export function localPanel(graphics: ReturnType<typeof view>, hooks: {
     signal.textContent = phase === 'red' ? 'Красный' : phase === 'amber' ? 'Жёлтый' : phase === 'green' ? 'Старт!' : '';
     graphics.startSignal(phase === 'racing' ? 'green' : phase);
     graphics.showBoosts(race.boosts);
-    graphics.frame(race.cars[0], dt, race.cars[0].braking, race.cars.slice(1), { modes, colors: race.colors });
+    graphics.frame(race.cars[0], dt, race.cars[0].braking, race.cars.slice(1), { modes, colors: race.colors }, race.interpolation);
     hudClock += dt;
     if (hudClock < .05) return;
     hudClock = 0;
@@ -239,7 +240,7 @@ export function localPanel(graphics: ReturnType<typeof view>, hooks: {
     const settings = { players: +value('players'), bots: +value('bots'), laps: +value('laps'),
       magnet: +value('magnet'), difficulty: botDifficulty(value('ai')) };
     const lanes = +value('lanes');
-    const modes = cameras.slice(0, settings.players).map(({ camera }) => camera.value as Camera);
+    const modes = cameras.slice(0, settings.players).map(({ camera }) => camera.value as RaceCameraMode);
     const selected = choices[+value('track')];
     const submit = form.querySelector<HTMLButtonElement>('[type=submit]')!;
     submit.disabled = true;

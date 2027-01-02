@@ -14,7 +14,21 @@ it('fits flat and banked modules on one to four rails with mirrored sockets', ()
     expect(left.problems.size, kind).toBe(0);
     expect(right.base.points.at(-1)!.forward.x).toBeCloseTo(Math.sin(angle * Math.PI / 180));
     expect(left.base.points.at(-1)!.position.x).toBeCloseTo(-right.base.points.at(-1)!.position.x);
-    expect(Math.max(...right.base.points.map(p => 1 - p.up.y))).toBeCloseTo(kind.startsWith('flat') ? 0 : 1 - Math.SQRT1_2);
+    const banked = kind.startsWith('bank');
+    const tilt = Math.max(...right.base.points.map(p => 1 - p.up.y));
+    if (banked) expect(tilt).toBeGreaterThan(1 - Math.SQRT1_2);
+    else expect(tilt).toBeCloseTo(0);
+    if (banked) for (const net of [right, left]) for (const route of net.courses) {
+      expect(route.points.every(p => !p.guided && margin(p, MAX_SPEED, 50).risk < .98), kind + '/' + lanes).toBe(true);
+      const car = new Driver({ ...route, closed: true }, null, 50, 1);
+      car.speed = MAX_SPEED;
+      for (let frame = 0; frame < 700 && car.state !== 'finished'; frame++) {
+        car.step({ gas: true, brake: false }, 1 / 120);
+        expect(car.state, car.reason).not.toBe('crashed');
+        if (car.state !== 'finished') expect(car.speed).toBeCloseTo(MAX_SPEED);
+      }
+      expect(car.state).toBe('finished');
+    }
     if (lanes > 1) expect(right.courses[0].length).toBeGreaterThan(right.courses.at(-1)!.length);
   }
 });

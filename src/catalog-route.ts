@@ -52,7 +52,7 @@ export function catalogRoute(count: number, lanes: number, required: ReadonlySet
   // Offset the matching runways from the woven loops. Avoid both stacking
   // the two longest modules and repeating them half a circuit apart.
   const runwayLeg = required.has('wovenLoop') && infield
-    ? (shuffleLeg + Math.round(legs.length * .618)) % legs.length : shuffleLeg;
+    ? (shuffleLeg + Math.round(legs.length * .75)) % legs.length : shuffleLeg;
   for (const kind of items) {
     if (!spanOf(kind)) return undefined;
     const targets = spans.map((span, index) => ({ index, score: span + random() * 135 })).sort((a, b) => a.score - b.score);

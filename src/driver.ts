@@ -1,7 +1,8 @@
 import { CAR_HEIGHT, RUNWAY, StuntFlight } from './jump';
 
-import { Vector3 } from 'three';
+import { Matrix4, Quaternion, Vector3 } from 'three';
 import type { RoadCollision, Hit } from './road-collision';
+import type { VisualDriver } from './lan/playback';
 import type { Course, TrackPoint } from './track';
 import { BRAKE, DRAG, motor, G, MAX_SPEED, loads, margin, riskBand, riskChances, safeInterval } from './dynamics';
 export type DrivingState = 'ready' | 'driving' | 'crashed' | 'finished';
@@ -19,7 +20,56 @@ export function pointIndex(course: Course, distance: number) {
 
 export const forces = loads;
 
+export class VehiclePose {
+  readonly position = new Vector3();
+  readonly rotation = new Quaternion();
+  readonly forward = new Vector3();
+  readonly up = new Vector3();
+  distance = 0;
+  private readonly basis = new Matrix4();
+  private readonly right = new Vector3();
+  private readonly spin = new Quaternion();
+
+  sample(driver: VisualDriver) {
+    const { points } = driver.course;
+    const i = pointIndex(driver.course, driver.distance);
+    const a = points[i];
+    if (!a) return;
+    const b = points[i + 1] ?? a;
+    const t = Math.min(1, Math.max(0, (driver.distance - a.s) / Math.max(.001, b.s - a.s)));
+    const pose = driver.pose;
+    this.distance = driver.distance;
+    this.up.copy(a.up).lerp(b.up, t).normalize();
+    this.forward.copy(a.forward).lerp(b.forward, t).normalize();
+    this.position.copy(a.position).lerp(b.position, t).addScaledVector(this.up, CAR_HEIGHT);
+    if (driver.jumping) this.position.copy(driver.airPosition);
+    if (pose) {
+      this.position.copy(pose.position);
+      this.up.copy(pose.up);
+      this.forward.copy(pose.forward);
+    }
+    const fall = driver.state === 'crashed';
+    if (fall) this.position.copy(driver.fallingPosition);
+    this.right.crossVectors(this.up, this.forward).normalize();
+    this.up.crossVectors(this.forward, this.right).normalize();
+    this.rotation.setFromRotationMatrix(this.basis.makeBasis(this.right, this.up, this.forward));
+    const roll = fall ? driver.elapsed * .11 + driver.fallingPosition.y * .22
+      : Math.PI * driver.righting ** 2 * (3 - 2 * driver.righting);
+    if (!fall && driver.righting > 0) this.position.addScaledVector(this.up, .72 * Math.sin(roll / 2));
+    this.rotation.multiply(this.spin.setFromAxisAngle(this.forward.set(0, 0, 1), roll));
+  }
+
+  blend(previous: VehiclePose, fraction: number) {
+    if (this.position.distanceToSquared(previous.position) > 4) return;
+    this.position.lerp(previous.position, 1 - fraction);
+    this.rotation.slerp(previous.rotation, 1 - fraction);
+    if (this.distance >= previous.distance) this.distance += (previous.distance - this.distance) * (1 - fraction);
+  }
+}
+
 export class Driver {
+  readonly previousPose = new VehiclePose();
+  hasPreviousPose = false;
   speed = 0;
   distance = 0;
   laps = 0;
@@ -76,6 +126,7 @@ export class Driver {
     if (this.state !== 'crashed') return;
     const point = this.course.points[pointIndex(this.course, this.checkpoint)];
     if (this.recoveryAvailable && !this.recoveryAvailable(point)) return;
+    this.hasPreviousPose = false;
     this.distance = this.checkpoint;
     this.retryJump = false;
     this.speed = this.fallTime = this.risk = this.aheadRisk = this.flightTime = 0;
@@ -169,6 +220,11 @@ export class Driver {
     }
     this.airborne = this.isPlannedJump = false;
     this.plannedFlight = undefined;
+  }
+
+  capturePose() {
+    this.previousPose.sample(this);
+    this.hasPreviousPose = this.course.points.length > 0;
   }
 
   step(input: Controls, dt: number) {

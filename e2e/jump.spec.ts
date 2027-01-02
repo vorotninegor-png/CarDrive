@@ -3,7 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { expect, test } from '@playwright/test';
 import { stockPiece } from '../src/stock';
 
-test('flies over an open gap, lands, and continues from the first-person camera', async ({ page }, info) => {
+test('switches all racing cameras and pauses a stunt with Escape', async ({ page }, info) => {
   await page.goto(pathToFileURL(resolve('CarDrive.html')).href);
   await page.getByRole('button', { name: 'Сохранённые трассы', exact: true }).click();
   const corner = stockPiece('flat90');
@@ -16,18 +16,27 @@ test('flies over an open gap, lands, and continues from the first-person camera'
   const editor = page.locator('#editor');
   await editor.getByRole('button', { name: 'Играть', exact: true }).click();
   await expect(page.locator('#camera')).toHaveText('Камера сзади');
+  await expect(page.locator('#home')).not.toBeVisible();
+  await expect(page.locator('#back')).not.toBeVisible();
   await page.keyboard.press('c');
   await expect(page.locator('#camera')).toHaveText('Первое лицо');
+  await page.keyboard.press('c');
+  await expect(page.locator('#camera')).toHaveText('Камера спереди');
+  await page.keyboard.press('c');
+  await expect(page.locator('#camera')).toHaveText('Кинематографическая камера');
+  await page.keyboard.press('p');
+  await expect(page.locator('#pause-dialog')).not.toBeVisible();
   await page.keyboard.down('w');
   await expect(page.locator('#race-banner')).toHaveText('Красный');
-  await page.locator('#pause').click();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#pause-dialog')).toBeVisible();
   await page.keyboard.up('w');
   await page.waitForTimeout(1800);
   await expect(page.locator('#race-banner')).toHaveText('Красный');
-  await page.keyboard.press('p');
+  await page.keyboard.press('Escape');
   await page.keyboard.down('w');
   await expect(page.locator('#danger')).toHaveText('Полёт', { timeout: 27000 });
-  await page.keyboard.press('p');
+  await page.keyboard.press('Escape');
   await expect(page.locator('#pause-dialog')).toBeVisible();
   const frozen = await page.locator('#speed,#race-time,#lap-time,#lane,#danger').allTextContents();
   await page.keyboard.up('w');
@@ -39,4 +48,7 @@ test('flies over an open gap, lands, and continues from the first-person camera'
   await expect(page.locator('#danger')).toContainText('Безопасно');
   await expect(page.locator('#speed')).not.toHaveText('0');
   await page.keyboard.up('w');
+  await page.keyboard.press('Escape');
+  await page.locator('#pause-home').click();
+  await expect(page.locator('#menu')).toBeVisible();
 });

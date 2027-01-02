@@ -58,8 +58,14 @@ export function stockPiece(kind: Kind, direction = 1): Piece {
     return { ...base, length, rise: kind === 'levelLink' ? rise * sign : rise,
       angle: kind === 'riseTurn' || kind === 'fallTurn' ? 45 * sign : 0 };
   }
-  if (isTurnModule(kind)) return { ...base, length: 40 + 28 * turnModules[kind] * Math.PI / 180,
-    radius: 28, angle: Math.sign(direction || 1) * turnModules[kind] };
+  if (isTurnModule(kind)) {
+    const banked = kind.startsWith('bank');
+    const radius = 28;
+    const ramps = banked ? 84 : 40;
+    const angle = turnModules[kind];
+    return { ...base, length: ramps + radius * angle * Math.PI / 180,
+      radius, angle: Math.sign(direction || 1) * angle };
+  }
   if (kind === 'mergeTaper') return { ...base, length: 244 };
   if (kind === 'mergeTaperTurn' || kind === 'doubleLoopExit') return { ...base, length: 196, angle: 90 * Math.sign(direction || 1) };
   if (kind === 'wovenLoop') return { ...base, length: 216 };

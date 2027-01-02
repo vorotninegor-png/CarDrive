@@ -54,6 +54,12 @@ const body = shell([[-1.09,0,.22,.22],[-1.07,.51,.103,.33],[-.94,.595,.071,.387]
 const cockpit = shell([[-.87,0,.31,.31],[-.71,.396,.301,.463],[-.43,.432,.321,.591],
   [-.22,.429,.318,.615],[.036,.417,.309,.58],[.30,.399,.299,.454],[.52,.356,.28,.327],[.54,0,.28,.28]]);
 
+const bodyLow = new RoundedBoxGeometry(1.13, .33, 2.19, 1, .10).translate(0, .17, 0);
+const glassLow = new RoundedBoxGeometry(.71, .31, 1.07, 1, .12).translate(0, .395, -.17);
+const wheelLow = new CylinderGeometry(.245, .245, .19, 10).rotateZ(Math.PI / 2);
+type Panel = 'paint' | 'trim' | 'lights' | 'tails' | 'alloy';
+const panelGeometry = new Map<Panel, BufferGeometry>();
+
 export function raceCar(color:number) {
   const car=new Group();
   const paint=new MeshPhysicalMaterial({color,metalness:.48,roughness:.23,clearcoat:1,clearcoatRoughness:.094});
@@ -62,40 +68,48 @@ export function raceCar(color:number) {
   const contact=new Mesh(shade,shadow??=shadowMap());
   contact.position.y=-.095;
   car.add(contact);
-  const pieces=new Map<MeshStandardMaterial,BufferGeometry[]>();
-  function panel(material:MeshStandardMaterial,geo:BufferGeometry) {
+  const materials = { paint, trim, lights, tails, alloy };
+  const pieces = new Map<Panel, BufferGeometry[]>();
+  function panel(material: Panel, geo:BufferGeometry) {
     const list=pieces.get(material)??[];
     list.push(geo.index?geo.toNonIndexed():geo);
     pieces.set(material,list);
   }
-  function box(material:MeshStandardMaterial,w:number,h:number,d:number,x:number,y:number,z:number,tilt=0) {
+  function box(material: Panel,w:number,h:number,d:number,x:number,y:number,z:number,tilt=0) {
     panel(material,new RoundedBoxGeometry(w,h,d,2,.019).rotateX(tilt).translate(x,y,z));
   }
-  car.add(new Mesh(body,paint),new Mesh(cockpit,glass));
-  box(paint,.72,.044,.456,0,.599,-.209);
-  box(trim,1.14,.05,.19,0,.085,.994);
-  box(trim,1.115,.079,.16,0,.101,-1.011);
-  box(trim,1.16,.04,.21,0,.432,-.97,-.08);
-  box(trim,.96,.099,.052,0,.245,-1.065);
-  box(tails,.88,.016,.022,0,.286,-1.095);
-  box(alloy,.127,.058,.027,0,.209,-1.099);
-  for(const side of [-1,1]){
-    box(paint,.039,.036,.554,side*.376,.455,.222,.55);
-    box(paint,.039,.038,.391,side*.38,.491,-.565,-.58);
-    box(trim,.045,.228,.052,side*.417,.464,-.29);
-    box(paint,.146,.062,.092,side*.516,.401,.115);
-    box(trim,.077,.05,1.12,side*.55,.101,0);
-    box(lights,.266,.033,.071,side*.365,.252,1.044,.23);
-    box(tails,.236,.04,.047,side*.392,.255,-1.077);
-    box(trim,.048,.131,.044,side*.331,.371,-.965);
-    box(paint,.07,.03,.72,side*.24,.324,.65,.128);
-    for(let i=0;i<3;i++) box(trim,.023,.067,.12,side*(.12+.09*i),.093,-1.032);
+  const shellMesh = new Mesh(body, paint), windows = new Mesh(cockpit, glass);
+  car.add(shellMesh, windows);
+  if (!panelGeometry.size) {
+    box('paint',.72,.044,.456,0,.599,-.209);
+    box('trim',1.14,.05,.19,0,.085,.994);
+    box('trim',1.115,.079,.16,0,.101,-1.011);
+    box('trim',1.16,.04,.21,0,.432,-.97,-.08);
+    box('trim',.96,.099,.052,0,.245,-1.065);
+    box('tails',.88,.016,.022,0,.286,-1.095);
+    box('alloy',.127,.058,.027,0,.209,-1.099);
+    for(const side of [-1,1]){
+      box('paint',.039,.036,.554,side*.376,.455,.222,.55);
+      box('paint',.039,.038,.391,side*.38,.491,-.565,-.58);
+      box('trim',.045,.228,.052,side*.417,.464,-.29);
+      box('paint',.146,.062,.092,side*.516,.401,.115);
+      box('trim',.077,.05,1.12,side*.55,.101,0);
+      box('lights',.266,.033,.071,side*.365,.252,1.044,.23);
+      box('tails',.236,.04,.047,side*.392,.255,-1.077);
+      box('trim',.048,.131,.044,side*.331,.371,-.965);
+      box('paint',.07,.03,.72,side*.24,.324,.65,.128);
+      for(let i=0;i<3;i++) box('trim',.023,.067,.12,side*(.12+.09*i),.093,-1.032);
+    }
+    for (const [material, parts] of pieces) {
+      panelGeometry.set(material, mergeGeometries(parts));
+      parts.forEach(geometry => geometry.dispose());
+    }
   }
-  for(const [material,parts] of pieces){
-    car.add(new Mesh(mergeGeometries(parts),material));
-    parts.forEach(g=>g.dispose());
-  }
-  const wheels:Group[]=[];
+  const details = new Group();
+  for (const [name, geometry] of panelGeometry) details.add(new Mesh(geometry, materials[name]));
+  car.add(details);
+  const simplified = new Group();
+  const wheels: Group[] = [];
   for(const x of [-.56,.56]) for(const z of [-.66,.62]){
     const wheel=new Group();
     wheel.position.set(x,.176,z);
@@ -107,7 +121,12 @@ export function raceCar(color:number) {
     }
     car.add(wheel);
     wheels.push(wheel);
+    const lowWheel = new Mesh(wheelLow, rubber);
+    lowWheel.position.copy(wheel.position);
+    simplified.add(lowWheel);
   }
+  simplified.visible = false;
+  car.add(simplified);
   car.traverse(part=>{
     if(part instanceof Mesh && part!==contact){
       part.castShadow=true;
@@ -115,5 +134,22 @@ export function raceCar(color:number) {
       part.userData.reflective=part.material===paint || part.material===glass;
     }
   });
-  return {car,wheels,tails,paint,contact,lights};
+  let fullDetail = true, castsShadow = true;
+  function detail(full: boolean, shadow: boolean) {
+    if (full !== fullDetail) {
+      fullDetail = full;
+      details.visible = full;
+      shellMesh.geometry = full ? body : bodyLow;
+      windows.geometry = full ? cockpit : glassLow;
+      simplified.visible = !full;
+      wheels.forEach(wheel => { wheel.visible = full; });
+    }
+    if (shadow !== castsShadow) {
+      castsShadow = shadow;
+      car.traverse(part => {
+        if (part instanceof Mesh && part !== contact) part.castShadow = shadow;
+      });
+    }
+  }
+  return { car, wheels, tails, paint, contact, lights, detail };
 }

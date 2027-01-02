@@ -14,6 +14,8 @@ for (const players of [2, 3, 4]) test('offline split screen for ' + players + ' 
   await page.locator('#local-level').fill('1');
   if (players !== 4) await page.locator('#local-bots').selectOption(String(4 - players));
   await page.locator('#local-cameras select').nth(1).selectOption('first');
+  if (players > 2) await page.locator('#local-cameras select').nth(2).selectOption('front');
+  if (players > 3) await page.locator('#local-cameras select').nth(3).selectOption('cinematic');
   const gas = ['w', 'ArrowUp', 'i', 't'].slice(0, players);
 
   if (players === 4) {
@@ -56,7 +58,7 @@ for (const players of [2, 3, 4]) test('offline split screen for ' + players + ' 
     for (const key of gas) await page.keyboard.up(key);
     await page.waitForTimeout(500);
     expect(await panes.allTextContents()).toEqual(before);
-    await page.keyboard.press('p');
+    await page.keyboard.press('Escape');
     for (const key of gas) await page.keyboard.down(key);
   }
   await page.keyboard.down('s');
@@ -83,6 +85,7 @@ for (const players of [2, 3, 4]) test('offline split screen for ' + players + ' 
   await page.keyboard.up('s');
   for (const key of gas) await page.keyboard.up(key);
   await page.keyboard.press('Escape');
+  await page.locator('#pause-home').click();
   await expect(page.locator('#menu')).toBeVisible();
   expect(errors).toEqual([]);
 });

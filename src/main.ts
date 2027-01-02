@@ -1,3 +1,4 @@
+import { cameraNames, raceCameras, type CameraMode } from './race-camera';
 import { JUMP_LIP } from './jump';
 import { biomes, biomeIds, natureDefaults, natureSliders } from './biomes';
 
@@ -32,10 +33,6 @@ const button = (id: string) => find<HTMLButtonElement>(id);
 const input = (id: string) => find<HTMLInputElement>(id);
 const sectionNames = ['menu', 'generate', 'editor', 'library', 'settings', 'multiplayer', 'race', 'local-setup', 'local-race'] as const;
 type Screen = typeof sectionNames[number];
-type Mode = 'chase' | 'first' | 'free';
-const cameraNames: Record<Mode, string> = {
-  chase: 'Камера сзади', first: 'Первое лицо', free: 'Свободная камера',
-};
 const timeText = (ms: number) => {
   const n = Math.floor(ms * 1000);
   const minutes = Math.floor(n / 60000);
@@ -170,9 +167,9 @@ function start() {
   let screen: Screen = 'menu';
   let generation: AbortController | undefined;
   const navigation: Screen[] = [];
-  let resumeCamera: Mode = 'chase';
+  let resumeCamera: CameraMode = 'chase';
   let selected = -1;
-  let camera: Mode = 'free';
+  let camera: CameraMode = 'free';
   let recordWritten = driver.best;
   let clock = performance.now(), budget = 0, hudTime = 0;
   let storageError = '';
@@ -194,7 +191,7 @@ function start() {
   graphics.setMode('free', true);
   graphics.focus();
 
-  function cameraMode(mode: Mode) {
+  function cameraMode(mode: CameraMode) {
     camera = mode;
     if (screen === 'race') resumeCamera = mode;
     graphics.setMode(mode, screen !== 'race');
@@ -310,14 +307,16 @@ function start() {
     }
     screen = next;
     if (pause.open) pause.close();
-    button('pause').hidden = !(next === 'local-race' || next === 'race' && !lanActive);
+    const pausable = next === 'local-race' || next === 'race' && !lanActive;
+    button('pause').hidden = !pausable;
+    button('home').hidden = pausable;
     if (next !== 'race') { graphics.showBoosts(); graphics.startSignal(); }
     button('restart').textContent = lanActive ? 'В комнату' : 'Перезапуск';
     fullscreen.hidden = (next !== 'race' && next !== 'local-race') || !document.fullscreenEnabled;
     button('camera').hidden = next === 'local-race';
     document.body.classList.toggle('split-racing', next === 'local-race');
     find('race-map-panel').hidden = next !== 'race' || !!lanActive;
-    button('back').hidden = !navigation.length;
+    button('back').hidden = pausable || !navigation.length;
     for (const name of sectionNames) find(name).hidden = name !== next;
     if (next === 'race') {
       if (!lanActive && (!returning || !resumable)) resetRace();
@@ -680,11 +679,12 @@ function start() {
     if (navigation.at(-1) === 'multiplayer') navigation.pop();
     open('multiplayer', true);
   }
-  button('home').onclick = () => {
+  function leaveToMenu() {
     if (lanActive) backToRoom();
     else if (screen === 'local-setup' || screen === 'local-race') { navigation.length = 0; open('menu', true); }
     else open('menu');
-  };
+  }
+  button('home').onclick = leaveToMenu;
   button('back').onclick = () => {
     if (lanActive) { backToRoom(); return; }
     const previous = navigation.pop();
@@ -717,7 +717,7 @@ function start() {
   button('recover').onclick = recoverCar;
   function cycleCamera() {
     if (screen !== 'race') { graphics.focus(); return; }
-    const modes: Mode[] = ['chase', 'first', 'free'];
+    const modes: readonly CameraMode[] = lanActive ? ['chase', 'first', 'free'] : raceCameras;
     cameraMode(modes[(modes.indexOf(camera) + 1) % modes.length]);
   }
   const pieceCount = input('piece-count');
@@ -1113,15 +1113,15 @@ function start() {
     }
   }
   button('pause').onclick = button('resume').onclick = togglePause;
-  button('pause-home').onclick = () => button('home').click();
+  button('pause-home').onclick = leaveToMenu;
   pause.oncancel = event => { event.preventDefault(); togglePause(); };
   window.addEventListener('keydown', event => {
-    if (pause.open && event.code !== 'KeyP') return;
-    if (event.code === 'KeyP' && !button('pause').hidden) {
+    if (event.code === 'Escape' && !button('pause').hidden && !dialog.open) {
       event.preventDefault();
       if (!event.repeat) togglePause();
       return;
     }
+    if (pause.open) return;
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement || dialog.open) return;
     if (screen === 'race' && driveKeys.includes(event.code)) {
       event.preventDefault();
@@ -1257,7 +1257,10 @@ function start() {
         }
         budget += dt;
         while (budget >= 1 / 120) {
-          if (launched) driver.step({ gas, brake }, 1 / 120);
+          if (launched) {
+            for (const car of entrants) car.capturePose();
+            driver.step({ gas, brake }, 1 / 120);
+          }
           if (launched && rivals.length) {
             telemetry?.update(driver, brake, 1 / 120);
             rivals.forEach((rival, i) => {
@@ -1305,7 +1308,7 @@ function start() {
         }
       }
       if (screen === 'race') graphics.showBoosts(boosts);
-      graphics.frame(driver, dt, brake, screen === 'race' ? rivals : []);
+      graphics.frame(driver, dt, brake, screen === 'race' ? rivals : [], undefined, screen === 'race' ? budget * 120 : 1);
     }
     requestAnimationFrame(animate);
   }

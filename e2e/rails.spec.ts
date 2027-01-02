@@ -104,6 +104,7 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   await page.keyboard.up('w');
   await page.keyboard.press('Escape');
   const pausedTime = await page.locator('#race-time').textContent();
+  await page.locator('#pause-home').click();
   await page.getByRole('button', { name: 'Настройки', exact: true }).click();
   await page.locator('#magnet').fill('60');
   await page.locator('#back').click();
@@ -121,12 +122,13 @@ test('runs from disk, generates 1000 pieces, edits, races and restores history',
   await page.keyboard.press('c');
   await expect(page.locator('#camera')).toHaveText('Первое лицо');
   await page.keyboard.press('c');
-  await expect(page.locator('#camera')).toHaveText('Свободная камера');
+  await expect(page.locator('#camera')).toHaveText('Камера спереди');
   await page.keyboard.press('r');
   await expect(page.locator('#race-time')).not.toHaveText('0:00.000');
   await page.getByRole('button', { name: 'Перезапуск', exact: true }).click();
   await expect(page.locator('#speed')).toHaveText('0');
   await page.keyboard.press('Escape');
+  await page.locator('#pause-home').click();
 
   await page.getByRole('button', { name: 'Конструктор трассы', exact: true }).click();
   const editor = page.locator('#editor');

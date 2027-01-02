@@ -555,10 +555,10 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
     const placement = placeInLandscape(landscape, network, layout.pieces.map(piece => piece.kind), route ? BOARD_SIZE : LEGACY_BOARD_SIZE);
     layout.board = placement.center;
     const naturallyRaised = layout.pieces.some(piece => piece.kind === 'raisedSpan');
-    const cost = placement.cost - infieldShare(network) * 55 - (naturallyRaised && ['alpine', 'snow'].includes(landscape.theme) ? 14 : 0);
+    const cost = placement.cost - infieldShare(network) * (closedCircuit ? 26 : 55) - (naturallyRaised && ['alpine', 'snow'].includes(landscape.theme) ? 14 : 0);
     if (!bestRoute || cost < bestRoute.cost) bestRoute = { route: { layout, network }, cost };
     validPlacements++;
-    if (validPlacements >= (required.size > 18 ? 1 : count > 1600 ? 2 : 4)) return bestRoute.route;
+    if (validPlacements >= (required.size > 18 ? 1 : count > 1600 ? 2 : closedCircuit ? 7 : 4)) return bestRoute.route;
   }
   const worldRandom = world && randomWorld(world.seed + ':relief-route');
   const highland = route?.elevation !== 0 && world && world.terrain >= 24 && (['alpine', 'snow', 'canyon', 'forest', 'conifer', 'tropical', 'coast', 'plains'].includes(world.theme)
@@ -756,8 +756,8 @@ function* planExact(count: number, level: number, lanes: number, magnet: number,
 }
 
 function chamferSections(plan: Slot[], lanes: number, level: number, random: () => number, diagonalStart = false) {
-  const turn = level >= 8 ? 'bank45' : 'flat45';
-  for (const straight of ['long', 'straight'] as const) {
+  const turns = level >= 8 ? ['bank45', 'flat45'] as const : ['flat45'] as const;
+  for (const turn of turns) for (const straight of ['long', 'straight'] as const) {
     if (diagonalStart && straight === 'straight') break;
     const runs: Kind[] = diagonalStart && lanes > 1 ? ['long', 'straight'] : [straight];
     const connector = (direction: number) => [stockPiece(turn, direction),
@@ -884,13 +884,14 @@ function reserveBends(plan: Slot[], required: ReadonlySet<Kind>, lanes: number) 
     if (!required.has(kind) || slots.some(slot => 'piece' in slot && slot.piece.kind === kind)) continue;
     const other = kind === 'flat45' ? 'bank45' : 'flat45';
     const available = slots.flatMap((slot, index) => 'piece' in slot && slot.piece.kind === other ? [index] : []);
-    if (available.length <= Number(required.has(other))) return;
+    if (available.length <= Number(required.has(other)) || kind === 'bank45') return;
     const slot = slots[available[0]];
-    if ('piece' in slot) slots[available[0]] = { piece: stockPiece(kind, Math.sign(slot.piece.angle)) };
+    if ('piece' in slot) slots[available[0]] = { piece: { ...slot.piece, kind } };
   }
   const wanted = (['flat90', 'bank90'] as const).filter(kind => required.has(kind));
   if (!wanted.length) return slots;
-  const end = compile([stockPiece(wanted[0])], false, lanes).points.at(-1)!;
+  const cornerSize = required.has('bank90') ? 'bank90' : 'flat90';
+  const end = compile([stockPiece(cornerSize)], false, lanes).points.at(-1)!;
   const trim = Math.round(end.position.z / SOCKET_UNIT) - CORNER_CUT;
   const candidates: { index: number; heading: number; sign: number }[] = [];
   let heading = 0;
@@ -906,7 +907,7 @@ function reserveBends(plan: Slot[], required: ReadonlySet<Kind>, lanes: number) 
   if (!first) return;
   const second = candidates.find(b => b.index > first.index + 2 && b.sign === first.sign && b.heading === (first.heading + 180) % 360)!;
   for (const [order, corner] of [first, second].entries()) {
-    slots[corner.index] = { piece: stockPiece(wanted[order % wanted.length], corner.sign) };
+    slots[corner.index] = { piece: { ...stockPiece(cornerSize, corner.sign), kind: wanted[order % wanted.length] } };
     for (const index of [corner.index - 1, corner.index + 1]) {
       const slot = slots[index];
       if ('size' in slot) slots[index] = { size: slot.size - trim };
@@ -998,7 +999,7 @@ function* planSections(count: number, level: number, lanes: number, magnet: numb
         + Math.min(2.5, features.bridgeCenter) * (speed ? .20 : .56) + (shape ? .38 : 0) + (variant === sweep ? .37 : 0)
         - area / (LEGACY_BOARD_SIZE * LEGACY_BOARD_SIZE) * (options.density / 100) ** 2 * 2.4
         - (pieces.length - count) * .018 - (site ? site.cost * .002 : 0);
-      const preferred = mixedRoute && fillsCenter;
+      const preferred = mixedRoute && fillsCenter && features.bridges > 0;
       if (!best || preferred && !best.fillsCenter || preferred === best.fillsCenter && score > best.score) {
         best = { result: { layout, network }, score, fillsCenter: preferred };
       }

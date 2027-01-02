@@ -49,6 +49,7 @@ export function localRace(layout: Layout, network: Network, settings: LocalOptio
 
   return {
     cars, colors, boosts, finishes,
+    get interpolation() { return this.done ? 1 : budget / stepTime; },
     get phase() { return time < 1 ? 'red' : time < 1.65 ? 'amber' : time < 1.98 ? 'green' : 'racing'; },
     get done() { return finishes.size === cars.length; },
     recover(index?: number) {
@@ -69,6 +70,7 @@ export function localRace(layout: Layout, network: Network, settings: LocalOptio
         budget -= stepTime;
         time += stepTime;
         if (time < 1.65) continue;
+        for (const car of cars) car.capturePose();
         for (let i = 0; i < players; i++) {
           const car = cars[i];
           if (car.state === 'ready') car.state = 'driving';

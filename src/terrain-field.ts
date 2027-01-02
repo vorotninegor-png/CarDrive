@@ -25,7 +25,7 @@ export function terrainInput(network: Network, world: WorldSettings, theme: Them
       // Preserve airspace under the jump as well as space beneath the deck.
       if (s - last < 2.8) continue;
       last = s;
-      samples.push(p.x, p.z, gap ? floor : p.y - Math.abs(right.y) * .93, gap ? 1 : 0,
+      samples.push(p.x, p.z, gap ? floor : p.y - Math.abs(right.y) * 1.05, gap ? 1 : 0,
         !gap && up.y > .84 && kinds && grounded.has(kinds[piece]) ? 1 : 0, kinds?.[piece] === 'bridge' ? 1 : 0);
     }
   }

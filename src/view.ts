@@ -1,8 +1,9 @@
+import { RaceCamera, type CameraMode, type RaceCameraMode } from './race-camera';
 import { shoulder } from './jump';
 import { biomes } from './biomes';
 
 import {
-  ACESFilmicToneMapping, MeshDepthMaterial, RGBADepthPacking, Box3, Quaternion, DoubleSide, Float32BufferAttribute, BoxGeometry, BufferGeometry, Color, CylinderGeometry, DirectionalLight,
+  ACESFilmicToneMapping, MeshDepthMaterial, RGBADepthPacking, Box3, DoubleSide, Float32BufferAttribute, BoxGeometry, BufferGeometry, Color, CylinderGeometry, DirectionalLight,
   CanvasTexture, FogExp2, GridHelper, Group, HemisphereLight, InstancedMesh, Line, LineSegments, LineBasicMaterial, Matrix4, Mesh, MeshBasicMaterial, MeshStandardMaterial,
   Object3D, NeutralToneMapping, PCFShadowMap, PerspectiveCamera, Raycaster, RepeatWrapping, Scene, SRGBColorSpace, TOUCH, Vector2, Vector3, WebGLRenderer,
 } from 'three';
@@ -22,7 +23,7 @@ import { worldView } from './world-view';
 import type { BoostPads } from './boost-pads';
 import { BOARD_SIZE, LEGACY_BOARD_SIZE } from './board';
 import { DECK_DEPTH, ROAD_HALF_WIDTH, tableSurface, trackSupports } from './supports';
-import { pointIndex } from './driver';
+import { Driver, pointIndex, VehiclePose } from './driver';
 import { carColors } from './race-map';
 import type { VisualDriver } from './lan/playback';
 import { compileLayout, LANE_SPACE, type Network } from './network';
@@ -187,7 +188,6 @@ export function view(host: HTMLElement) {
   const camera = new PerspectiveCamera(63, 1, .045, 900);
   const post = worldPost(renderer, scene, camera);
   const splitCameras = Array.from({ length: 4 }, () => new PerspectiveCamera(63, 1, .045, 710));
-  const splitTracked = new Set<number>();
   const viewportSize = new Vector2();
   const orbit = new OrbitControls(camera, renderer.domElement);
   orbit.enableDamping = true;
@@ -213,8 +213,8 @@ export function view(host: HTMLElement) {
   }));
   outline.visible = false;
   scene.add(outline);
-  const cameraTarget = new PerspectiveCamera();
-  const orientation = new Quaternion();
+  const following = Array.from({ length: 4 }, () => new RaceCamera());
+  const renderedPose = new VehiclePose();
 
   selector.visible = false;
   let chunks: Chunk[] = [];
@@ -222,7 +222,7 @@ export function view(host: HTMLElement) {
   let course: Course;
   let network: Network;
   let layout: Layout;
-  let mode: 'chase' | 'first' | 'free' = 'free';
+  let mode: CameraMode = 'free';
   let detail = true;
   const mobile = matchMedia('(pointer: coarse)').matches;
   let automatic = true;
@@ -233,13 +233,7 @@ export function view(host: HTMLElement) {
   let landscapeEnabled = false;
   const pivot = new Object3D();
   const basis = new Matrix4();
-  const location = new Vector3();
-  const forward = new Vector3();
-  const up = new Vector3();
-  const next = new Vector3();
-  const look = new Vector3();
   const tint = new Color();
-  let tracked = false;
 
   function size() {
     const w = Math.max(1, host.clientWidth), h = Math.max(1, host.clientHeight);
@@ -669,7 +663,7 @@ export function view(host: HTMLElement) {
       chunks.push(chunk);
     }
     selector.visible = ghost.visible = false;
-    tracked = false;
+    following.forEach(view => view.reset());
   }
 
   function focus(index?: number) {
@@ -696,7 +690,7 @@ export function view(host: HTMLElement) {
   }
 
   function setMode(value: typeof mode, isOverview = false) {
-    if (mode !== value) tracked = false;
+    if (mode === 'free' || value === 'free') following.forEach(view => view.reset());
     mode = value;
     overview = isOverview;
     orbit.enabled = mode === 'free';
@@ -715,10 +709,9 @@ export function view(host: HTMLElement) {
   let lastOrbitDistance = Infinity;
   let shadowRecovery = 0;
   function frame(driver: VisualDriver, dt: number, braking: boolean, rivals: VisualDriver[] = [],
-    split?: { modes: readonly ('first' | 'chase')[]; colors: readonly number[] }) {
+    split?: { modes: readonly RaceCameraMode[]; colors: readonly number[] }, interpolation = 1) {
     if (!course) return;
     const activeCameras = split ? splitCameras.slice(0, split.modes.length) : [camera];
-    if (!split) splitTracked.clear();
     models.forEach((toy, i) => toy.paint.color.setHex(split?.colors[i] ?? carColors[i]));
     const positions = activeCameras.map(view => view.position);
     const landscapeStatus = world.ready ? 'ready' : 'loading';
@@ -772,103 +765,39 @@ export function view(host: HTMLElement) {
         if (target !== autoScale) { autoScale = target; size(); }
       }
     }
-    const p: TrackPoint | undefined = running.points[i];
-    if (p) {
-      const q = running.points[i + 1] ?? p;
-      const t = Math.min(1, Math.max(0, (driver.distance - p.s) / Math.max(.001, q.s - p.s)));
-      location.copy(p.position).lerp(q.position, t);
-      up.copy(p.up).lerp(q.up, t).normalize();
-      forward.copy(p.forward).lerp(q.forward, t).normalize();
-      model.car.position.copy(location).addScaledVector(up, .11);
-      if (driver.jumping) model.car.position.copy(driver.airPosition);
-      if (driver.state === 'crashed') model.car.position.copy(driver.fallingPosition);
-      if (driver.pose) {
-        model.car.position.copy(driver.pose.position);
-        forward.copy(driver.pose.forward);
-        up.copy(driver.pose.up);
+    const cars = [driver, ...rivals];
+    for (const [index, toy] of models.entries()) {
+      const car = cars[index];
+      toy.car.visible = !overview && !!car?.course.points.length;
+      if (!car || !car.course.points.length) continue;
+      renderedPose.sample(car);
+      if (car instanceof Driver && car.hasPreviousPose && interpolation < 1) {
+        renderedPose.blend(car.previousPose, interpolation);
       }
-      model.car.up.copy(up);
-      model.car.lookAt(next.copy(model.car.position).add(forward));
-      if (driver.state === 'crashed') model.car.rotateZ(driver.elapsed * .11 + driver.fallingPosition.y * .22);
-      if (driver.righting > 0) {
-        const angle = Math.PI * driver.righting ** 2 * (3 - 2 * driver.righting);
-        model.car.rotateZ(angle);
-        model.car.position.addScaledVector(up, .72 * Math.sin(angle / 2));
-      }
-      for (const wheel of model.wheels) wheel.rotation.x = driver.distance / .25;
-      model.tails.emissiveIntensity = braking ? 4.7 : .55;
-      model.contact.visible = !driver.jumping && driver.state !== 'crashed';
-      model.lights.emissiveIntensity = 1.6 + 2*(1-sunlight);
-      model.car.visible = mode !== 'first' && !overview;
-      if (mode !== 'free') {
-        const first = mode === 'first';
-        if (!first && driver.jumping && p.stunt) {
-          forward.copy(course.points[i].forward);
-          up.copy(course.points[i].up);
-        }
-        next.copy(model.car.position).addScaledVector(up, first ? .68 : 2.6).addScaledVector(forward, first ? .27 : -5.8);
-        const mix = !tracked || first ? 1 : 1 - Math.exp(-dt * 9);
-        camera.position.lerp(next, mix);
-        look.copy(model.car.position).addScaledVector(forward, first ? 7 : 3).addScaledVector(up, first ? .52 : .35);
-        cameraTarget.position.copy(camera.position);
-        cameraTarget.up.copy(up);
-        cameraTarget.lookAt(look);
-        orientation.slerp(cameraTarget.quaternion, tracked ? 1 - Math.exp(-dt * (first ? 23 : 13)) : 1);
-        camera.quaternion.copy(orientation);
-        tracked = true;
-      }
-    } else model.car.visible = false;
-    for (const [n, toy] of opponents.entries()) {
-      const rival = rivals[n];
-      toy.car.visible = !overview && !!rival && rival.course.points.length > 0;
-      if (!rival || !toy.car.visible) continue;
-      const index = pointIndex(rival.course, rival.distance);
-      const a = rival.course.points[index], b = rival.course.points[index + 1] ?? a;
-      const blend = Math.min(1, Math.max(0, (rival.distance - a.s) / Math.max(.001, b.s - a.s)));
-      toy.car.position.copy(a.position).lerp(b.position, blend).addScaledVector(a.up, .11);
-      if (rival.jumping) toy.car.position.copy(rival.airPosition);
-      if (rival.state === 'crashed') toy.car.position.copy(rival.fallingPosition);
-      if (rival.pose) toy.car.position.copy(rival.pose.position);
-      toy.car.up.copy(rival.pose?.up ?? up.copy(a.up).lerp(b.up, blend).normalize());
-      toy.car.lookAt(next.copy(toy.car.position).add(rival.pose?.forward ?? forward.copy(a.forward).lerp(b.forward, blend).normalize()));
-      if (rival.state === 'crashed') toy.car.rotateZ(rival.elapsed * .11 + rival.fallingPosition.y * .22);
-      if (rival.righting > 0) {
-        const angle = Math.PI * rival.righting ** 2 * (3 - 2 * rival.righting);
-        toy.car.rotateZ(angle);
-        toy.car.position.addScaledVector(toy.car.up, .72 * Math.sin(angle / 2));
-      }
-      toy.tails.emissiveIntensity = rival.braking ? 4.7 : .55;
-      toy.contact.visible = !rival.jumping && rival.state !== 'crashed';
-      toy.lights.emissiveIntensity = model.lights.emissiveIntensity;
-      for (const wheel of toy.wheels) wheel.rotation.x = rival.distance / .25;
+      toy.car.position.copy(renderedPose.position);
+      toy.car.quaternion.copy(renderedPose.rotation);
+      for (const wheel of toy.wheels) wheel.rotation.x = renderedPose.distance / .25;
+      toy.tails.emissiveIntensity = (index === 0 ? braking : car.braking) ? 4.7 : .55;
+      toy.lights.emissiveIntensity = 1.6 + 2 * (1 - sunlight);
+      toy.contact.visible = !car.jumping && car.state !== 'crashed';
     }
-    if (split) {
-      const cars = [driver, ...rivals];
-      activeCameras.forEach((view, index) => {
-        const car = cars[index];
-        const toy = models[index];
-        const first = split.modes[index] === 'first';
-        const route = car.course;
-        const n = pointIndex(route, car.distance);
-        const a = route.points[n], b = route.points[n + 1] ?? a;
-        const fraction = Math.max(0, Math.min(1, (car.distance - a.s) / Math.max(.001, b.s - a.s)));
-        forward.copy(car.pose?.forward ?? next.copy(a.forward).lerp(b.forward, fraction)).normalize();
-        up.copy(car.pose?.up ?? next.copy(a.up).lerp(b.up, fraction)).normalize();
-        if (!first && car.jumping && a.stunt) {
-          forward.copy(course.points[n].forward);
-          up.copy(course.points[n].up);
-        }
-        const snap = !splitTracked.has(index);
-        next.copy(toy.car.position).addScaledVector(up, first ? .68 : 2.6).addScaledVector(forward, first ? .27 : -5.8);
-        view.position.lerp(next, snap ? 1 : 1 - Math.exp(-dt * (first ? 34 : 9)));
-        cameraTarget.position.copy(view.position);
-        cameraTarget.up.copy(up);
-        look.copy(toy.car.position).addScaledVector(forward, first ? 7 : 3).addScaledVector(up, first ? .52 : .35);
-        cameraTarget.lookAt(look);
-        view.quaternion.slerp(cameraTarget.quaternion, snap ? 1 : 1 - Math.exp(-dt * (first ? 23 : 13)));
-        splitTracked.add(index);
-      });
-    } else if (mode === 'free') orbit.update();
+    const nearby = models.filter(toy => toy.car.visible).map(toy => toy.car);
+    const visibility = activeCameras.map((camera, index) => {
+      const selected = split?.modes[index] ?? mode;
+      const car = cars[index];
+      if (!car || selected === 'free' || !car.course.points.length) return true;
+      const n = pointIndex(car.course, car.distance);
+      const rail = car.course.points[n];
+      const reference = car.jumping && rail.stunt && selected !== 'first' ? course.points[n] : rail;
+      return following[index].update(camera, selected, dt, models[index].car, car, reference, layout.pieces[rail.piece].kind, nearby);
+    });
+    if (mode === 'free' && !split) orbit.update();
+    if (!split) model.car.visible = model.car.visible && visibility[0];
+    for (const [index, toy] of models.entries()) {
+      if (!cars[index]) continue;
+      const distance = Math.min(...activeCameras.map(camera => camera.position.distanceTo(toy.car.position)));
+      toy.detail(index < (split?.modes.length ?? 1) || distance < 44, distance < 46);
+    }
     lastOrbitDistance = camera.position.distanceTo(orbit.target);
     if (mode === 'free') {
       const near = Math.max(.045, lastOrbitDistance * .003);
@@ -877,6 +806,7 @@ export function view(host: HTMLElement) {
         camera.updateProjectionMatrix();
       }
     }
+    const p = running.points[i];
     if (p && !layout.board && mode !== 'free') {
       grid.position.x = Math.round(p.position.x / 100) * 100;
       grid.position.z = Math.round(p.position.z / 100) * 100;
@@ -911,7 +841,7 @@ export function view(host: HTMLElement) {
     world.light(positions, { direction: sunDirection, sky: ambience, daylight: sunlight, time }, frameAverage, panoramic, worldEffects);
     if (!diagnostics.hidden) renderer.info.reset();
     if (!split) {
-      if (!(settings && landscape && worldEffects && !mobile && post.render(settings, panoramic, frameAverage, ('speed' in driver && typeof driver.speed === 'number' && driver.speed > 5)))) {
+      if (!(settings && landscape && worldEffects && !mobile && post.render(settings, panoramic, frameAverage, mode !== 'free'))) {
         renderer.render(scene, camera);
       }
       showDiagnostics(performance.now(), frameAverage);
@@ -931,7 +861,7 @@ export function view(host: HTMLElement) {
       if (view.aspect !== aspect) { view.aspect = aspect; view.updateProjectionMatrix(); }
       renderer.setViewport(x, y, width, height);
       renderer.setScissor(x, y, width, height);
-      models[index].car.visible = split.modes[index] !== 'first';
+      models[index].car.visible = visibility[index];
       if (sky.mesh.visible) sky.frame(view.position, sunlight, time, ambience, clouds, sunDirection, foggy, level(settings,'cloudDetail'), weather);
       world.weather(view.position, layout, worldEffects);
       renderer.render(scene, view);
@@ -971,7 +901,7 @@ export function view(host: HTMLElement) {
     ghost.geometry.setFromPoints(points);
     ghost.geometry.computeBoundingSphere();
   }
-  return { replace, focus, setMode, setDiagnostics(enabled: boolean) { diagnostics.hidden = !enabled; renderer.info.autoReset = !enabled; }, resetSplit: () => splitTracked.clear(), setWorldEffects: (enabled: boolean) => { worldEffects = enabled; }, showBoosts, startSignal, frame, pick, preview, element: renderer.domElement,
+  return { replace, focus, setMode, setDiagnostics(enabled: boolean) { diagnostics.hidden = !enabled; renderer.info.autoReset = !enabled; }, resetSplit: () => following.forEach(view => view.reset()), setWorldEffects: (enabled: boolean) => { worldEffects = enabled; }, showBoosts, startSignal, frame, pick, preview, element: renderer.domElement,
     quality(mode: 'auto' | 'high' | 'fast', resolution: number | null) {
       automatic = mode === 'auto';
       detail = mode === 'high' || automatic && !mobile;

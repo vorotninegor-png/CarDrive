@@ -1,3 +1,4 @@
+import { adhesion, G, MAX_SPEED } from './dynamics';
 import { CatmullRomCurve3, Vector3 } from 'three';
 import type { Kind, Piece } from './track';
 
@@ -19,17 +20,40 @@ export function isTurnModule(kind: Kind): kind is TurnModule { return Object.has
 const TAU = Math.PI * 2;
 const smooth = (t: number) => t * t * t * (10 + t * (-15 + 6 * t));
 
+const bankDesignGrip = adhesion(50).lateral;
+const maximumBank = 75 * Math.PI / 180;
+
+function designBank(radius: number, width: number, angle: number, requested = 0) {
+  // The inside rail has the smallest effective radius. Its horizontal
+  // offset contracts as the road rolls. Leave more grip in longer arcs.
+  const inside = (width - 1) * .86;
+  const allowable = bankDesignGrip * (.86 - .08 * angle / Math.PI);
+  let low = 0, high = maximumBank;
+  for (let i = 0; i < 22; i++) {
+    const bank = (low + high) / 2;
+    const c = Math.cos(bank);
+    const acceleration = MAX_SPEED ** 2 / (radius - inside * c);
+    if (acceleration * c - G * Math.sin(bank) > allowable) low = bank;
+    else high = bank;
+  }
+  return Math.min(maximumBank, Math.max(high, requested * Math.PI / 180));
+}
+
 type Sample = { position: Vector3; forward: Vector3; up: Vector3 };
 function turn(piece: Piece, width: number, ramp = 20): Sample[] {
   const sign = Math.sign(piece.angle) || 1;
   const angle = turnModules[piece.kind as TurnModule] * Math.PI / 180;
   const radius = Math.max(19 + width * 2.3, piece.radius ?? 28);
   const arc = radius * angle;
+  const racing = isTurnModule(piece.kind) && piece.length - (piece.radius ?? 28) * angle >= 70 && ramp === 20;
+  if (racing) ramp = (piece.length - (piece.radius ?? 28) * angle) / 2;
   const length = 2 * ramp + arc;
   const steps = Math.ceil(length / .38);
   const position = new Vector3();
   const heading = (s: number) => sign * angle * Math.max(0, Math.min(1, (s - ramp) / arc));
-  const banked = piece.kind.startsWith('bank');
+  const bank = piece.kind.startsWith('bank')
+    ? racing ? designBank(radius, width, angle, piece.bank) : (piece.bank ?? 45) * Math.PI / 180
+    : 0;
   return Array.from({ length: steps + 1 }, (_, index) => {
     const s = length * index / steps;
     const theta = heading(s);
@@ -40,7 +64,7 @@ function turn(piece: Piece, width: number, ramp = 20): Sample[] {
       position.z += (Math.cos(a) + 4 * Math.cos(m) + Math.cos(theta)) * (s - previous) / 6;
     }
     const forward = new Vector3(Math.sin(theta), 0, Math.cos(theta));
-    const roll = banked ? -sign * (piece.bank ?? 45) * Math.PI / 180 * smooth(Math.min(1, s / ramp, (length - s) / ramp)) : 0;
+    const roll = -sign * bank * smooth(Math.min(1, s / ramp, (length - s) / ramp));
     return { position: position.clone(), forward, up: new Vector3(0, 1, 0).applyAxisAngle(forward, roll) };
   });
 }

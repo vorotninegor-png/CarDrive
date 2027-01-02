@@ -68,6 +68,7 @@ test('holds and releases the pedals on a phone in portrait and landscape', async
   await release(brake);
   await page.locator('#camera').tap();
   await expect(page.locator('#camera')).toHaveText('Первое лицо');
-  await page.getByRole('button', { name: '← Назад' }).tap();
+  await page.locator('#pause').tap();
+  await page.locator('#pause-home').tap();
   await expect(page.locator('#menu')).toBeVisible();
 });
