@@ -782,17 +782,16 @@ export function view(host: HTMLElement) {
       toy.contact.visible = !car.jumping && car.state !== 'crashed';
     }
     const nearby = models.filter(toy => toy.car.visible).map(toy => toy.car);
-    const visibility = activeCameras.map((camera, index) => {
+    activeCameras.forEach((camera, index) => {
       const selected = split?.modes[index] ?? mode;
       const car = cars[index];
-      if (!car || selected === 'free' || !car.course.points.length) return true;
+      if (!car || selected === 'free' || !car.course.points.length) return;
       const n = pointIndex(car.course, car.distance);
       const rail = car.course.points[n];
-      const reference = car.jumping && rail.stunt && selected !== 'first' ? course.points[n] : rail;
-      return following[index].update(camera, selected, dt, models[index].car, car, reference, layout.pieces[rail.piece].kind, nearby);
+      const reference = rail.stunt ? course.points[n] : rail;
+      following[index].update(camera, selected, dt, models[index].car, car, reference, layout.pieces[rail.piece].kind, nearby);
     });
     if (mode === 'free' && !split) orbit.update();
-    if (!split) model.car.visible = model.car.visible && visibility[0];
     for (const [index, toy] of models.entries()) {
       if (!cars[index]) continue;
       const distance = Math.min(...activeCameras.map(camera => camera.position.distanceTo(toy.car.position)));
@@ -861,11 +860,9 @@ export function view(host: HTMLElement) {
       if (view.aspect !== aspect) { view.aspect = aspect; view.updateProjectionMatrix(); }
       renderer.setViewport(x, y, width, height);
       renderer.setScissor(x, y, width, height);
-      models[index].car.visible = visibility[index];
       if (sky.mesh.visible) sky.frame(view.position, sunlight, time, ambience, clouds, sunDirection, foggy, level(settings,'cloudDetail'), weather);
       world.weather(view.position, layout, worldEffects);
       renderer.render(scene, view);
-      models[index].car.visible = true;
     });
     renderer.setScissorTest(false);
     renderer.setViewport(0, 0, w, h);

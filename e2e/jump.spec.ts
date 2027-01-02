@@ -20,7 +20,11 @@ test('switches all racing cameras and pauses a stunt with Escape', async ({ page
   await expect(page.locator('#back')).not.toBeVisible();
   await page.keyboard.press('c');
   await expect(page.locator('#camera')).toHaveText('Первое лицо');
+  await page.waitForTimeout(1600);
+  await page.screenshot({ path: info.outputPath('cockpit.png') });
   await page.keyboard.press('c');
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: info.outputPath('camera-transition.png') });
   await expect(page.locator('#camera')).toHaveText('Камера спереди');
   await page.keyboard.press('c');
   await expect(page.locator('#camera')).toHaveText('Кинематографическая камера');
